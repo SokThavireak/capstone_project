@@ -1,0 +1,368 @@
+<template>
+  <div class="p-4 md:p-8 min-h-full flex flex-col bg-[#F6F3EE] dark:bg-[#121013] text-stone-800 dark:text-stone-200 overflow-y-auto">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 pb-4 border-b border-stone-200/80 dark:border-stone-800 gap-4 print:hidden">
+      <div class="flex items-center gap-3">
+        <NuxtLink 
+          to="/sales" 
+          class="w-9 h-9 rounded-xl bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:text-[#8B263E] hover:border-[#8B263E]/40 transition shadow-sm cursor-pointer"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+          </svg>
+        </NuxtLink>
+        <div>
+          <h1 class="text-xl md:text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-100">
+            Invoice #{{ sale?.reference_no || 'NOT FOUND' }}
+          </h1>
+          <p class="text-xs md:text-sm text-stone-500 dark:text-stone-400 mt-0.5">
+            Date: {{ sale?.date || '-' }} | Time: {{ sale?.time || '-' }}
+          </p>
+        </div>
+      </div>
+      <div v-if="sale" class="flex flex-wrap items-center gap-2 md:gap-3 w-full md:w-auto">
+        <!-- View Mode Switcher -->
+        <div class="flex bg-stone-200/60 dark:bg-stone-800/80 p-0.5 rounded-xl text-xs font-medium">
+          <button 
+            type="button" 
+            @click="activeViewTab = 'a5'"
+            :class="activeViewTab === 'a5' ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs font-bold' : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'"
+            class="px-3 py-1.5 rounded-lg transition cursor-pointer"
+          >
+            A5 Invoice
+          </button>
+          <button 
+            type="button" 
+            @click="activeViewTab = 'breakdown'"
+            :class="activeViewTab === 'breakdown' ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs font-bold' : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'"
+            class="px-3 py-1.5 rounded-lg transition cursor-pointer"
+          >
+            Breakdown
+          </button>
+        </div>
+
+        <button 
+          @click="triggerPrint" 
+          class="flex-1 md:flex-none bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-800 px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-stone-50 dark:hover:bg-stone-800 transition whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 text-xs"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#C5A059]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+          </svg>
+          <span>{{ $t('actions.print') }}</span>
+        </button>
+        <button 
+          @click="openReturnModal" 
+          class="flex-1 md:flex-none bg-[#8B263E] hover:bg-[#721F32] text-white px-4 py-2 rounded-xl font-medium shadow-sm transition whitespace-nowrap text-xs cursor-pointer"
+        >
+          {{ $t('actions.process_return') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- MAIN ON-SCREEN CONTENT (PRINT HIDDEN) -->
+    <div v-if="sale" class="print:hidden space-y-6">
+      
+      <!-- TAB 1: A5 PAPER INVOICE PREVIEW -->
+      <div v-if="activeViewTab === 'a5'" class="flex justify-center p-2 md:p-6 bg-stone-200/50 dark:bg-black/40 rounded-3xl border border-stone-200/80 dark:border-stone-800/80 overflow-x-auto shadow-inner">
+        <div class="shadow-2xl rounded-2xl overflow-hidden border border-stone-300 dark:border-stone-700 bg-white">
+          <InvoiceA5Invoice 
+            :invoice-data="sale" 
+          />
+        </div>
+      </div>
+
+      <!-- TAB 2: DETAILED SYSTEM BREAKDOWN -->
+      <div v-else class="space-y-6">
+        <!-- Boutique Official Header -->
+        <div class="p-6 rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/70 dark:border-stone-800/80 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div>
+            <h2 class="font-bold text-xl text-[#8B263E] dark:text-[#E6C98A] tracking-wider uppercase">{{ storeNameEn }}</h2>
+            <p class="text-xs text-[#C5A059] font-medium mt-0.5">{{ storeNameKm }}</p>
+            <p class="text-xs text-stone-500 mt-1">{{ storeAddress }} | Tel: {{ storePhone }}</p>
+          </div>
+          <div class="text-left sm:text-right">
+            <div class="text-xs font-mono uppercase text-stone-400 font-medium">Official Invoice</div>
+            <div class="text-lg font-mono font-bold text-stone-900 dark:text-stone-100">#{{ sale.reference_no }}</div>
+            <div class="text-xs text-stone-500">{{ sale.date }} {{ sale.time || '' }}</div>
+          </div>
+        </div>
+
+        <!-- Status Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-white dark:bg-stone-900 p-4 rounded-2xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 flex flex-col">
+            <span class="text-xs font-medium text-stone-400 uppercase mb-1">{{ $t('table.status') }}</span>
+            <span :class="sale.sale_status?.includes('Returned') ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'" class="text-base font-bold">
+              {{ sale.sale_status || 'Completed' }}
+            </span>
+          </div>
+          <div class="bg-white dark:bg-stone-900 p-4 rounded-2xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 flex flex-col">
+            <span class="text-xs font-medium text-stone-400 uppercase mb-1">{{ $t('table.payment') }}</span>
+            <span class="text-base font-bold text-[#C5A059]">{{ sale.payment_status || 'Paid' }}</span>
+          </div>
+          <div class="bg-white dark:bg-stone-900 p-4 rounded-2xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 flex flex-col">
+            <span class="text-xs font-medium text-stone-400 uppercase mb-1">{{ $t('table.cashier') }}</span>
+            <span class="text-base font-bold text-stone-800 dark:text-stone-200">{{ sale.created_by || 'SEANG Kimpheng' }}</span>
+          </div>
+          <div class="bg-white dark:bg-stone-900 p-4 rounded-2xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 flex flex-col">
+            <span class="text-xs font-medium text-stone-400 uppercase mb-1">{{ $t('table.customer') }}</span>
+            <span class="text-base font-bold text-stone-800 dark:text-stone-200">{{ sale.customer_name || 'General Customer' }}</span>
+            <span v-if="sale.customer_phone" class="text-xs text-stone-400 mt-0.5 font-mono">{{ sale.customer_phone }}</span>
+          </div>
+        </div>
+
+        <!-- Items Table -->
+        <div class="bg-white dark:bg-stone-900 rounded-3xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 overflow-hidden">
+          <div class="p-4 border-b border-stone-200/80 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-900/60">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-stone-900 dark:text-stone-100">Purchased Items</h2>
+          </div>
+          <div class="overflow-x-auto w-full">
+            <table class="w-full text-left border-collapse whitespace-nowrap min-w-max">
+              <thead class="bg-stone-50/80 dark:bg-stone-900/90 text-stone-500 dark:text-stone-400 text-xs uppercase font-semibold border-b border-stone-200/80 dark:border-stone-800">
+                <tr>
+                  <th class="p-4">{{ $t('table.product_name') }}</th>
+                  <th class="p-4">{{ $t('table.price') }}</th>
+                  <th class="p-4 text-center">{{ $t('table.quantity') }}</th>
+                  <th class="p-4 text-center">Returned</th>
+                  <th class="p-4 text-right">{{ $t('table.grand_total') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-stone-100 dark:divide-stone-800/60 text-sm">
+                <tr v-for="item in sale.items" :key="item.id" class="hover:bg-stone-50/50 dark:hover:bg-stone-800/30">
+                  <td class="p-4">
+                    <div class="font-medium text-stone-900 dark:text-stone-100">{{ item.name }}</div>
+                    <div class="text-xs text-stone-400 font-mono" v-if="item.product_code">{{ item.product_code }}</div>
+                  </td>
+                  <td class="p-4 font-mono">${{ item.price.toFixed(2) }}</td>
+                  <td class="p-4 font-mono text-center">{{ item.quantity }} {{ item.unit }}</td>
+                  <td class="p-4 font-mono text-center">
+                    <span v-if="item.returned_quantity" class="text-rose-500 font-semibold">{{ item.returned_quantity }} {{ item.unit }}</span>
+                    <span v-else class="text-stone-400">-</span>
+                  </td>
+                  <td class="p-4 font-mono text-right font-medium">
+                    ${{ ((item.price * item.quantity) - (item.discount || 0)).toFixed(2) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Totals & Barcode -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="p-6 rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/70 dark:border-stone-800/80 shadow-sm flex flex-col justify-center items-center text-center">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-stone-400 mb-3">Verification Barcode</h3>
+            <Barcode128 
+              :value="sale.reference_no" 
+              :height="40" 
+              svg-width="200px" 
+              :show-text="true" 
+            />
+          </div>
+
+          <div class="p-6 rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/70 dark:border-stone-800/80 shadow-sm space-y-3">
+            <div class="flex justify-between text-sm text-stone-500">
+              <span>Subtotal</span>
+              <span class="font-mono text-stone-900 dark:text-stone-100">${{ (sale.subtotal || sale.total || 0).toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between text-sm text-stone-500" v-if="sale.itemDiscounts > 0">
+              <span>Item Discounts</span>
+              <span class="font-mono text-rose-500">-${{ sale.itemDiscounts.toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between text-sm text-stone-500" v-if="sale.globalDiscount > 0">
+              <span>Order Discount</span>
+              <span class="font-mono text-rose-500">-${{ sale.globalDiscount.toFixed(2) }}</span>
+            </div>
+            <div class="pt-3 border-t border-stone-200/80 dark:border-stone-800 flex justify-between items-baseline">
+              <span class="font-bold text-stone-900 dark:text-stone-100">Total USD</span>
+              <span class="font-mono text-2xl font-bold text-[#8B263E] dark:text-[#E6C98A]">${{ (sale.total || sale.grand_total || 0).toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between text-xs text-stone-500 font-mono">
+              <span>Total KHR (approx)</span>
+              <span>៛{{ ((sale.total || sale.grand_total || 0) * 4050).toLocaleString() }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- NOT FOUND -->
+    <div v-else class="flex-grow flex items-center justify-center p-8 print:hidden">
+      <CommonEntityNotFound
+        entity-name="Sale Invoice"
+        back-path="/sales"
+        back-label="Return to Sales List"
+      />
+    </div>
+
+    <!-- DEDICATED PRINT CONTAINER (ALWAYS A5 INVOICE ON PRINT) -->
+    <div v-if="sale" class="hidden print:block bg-white text-black">
+      <InvoiceA5Invoice 
+        :invoice-data="sale" 
+      />
+    </div>
+
+    <!-- Partial Return Modal -->
+    <div v-if="showReturnModal && sale" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 print:hidden">
+      <div class="bg-white dark:bg-stone-900 rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden p-6 border border-stone-200 dark:border-stone-800 animate-fade-in">
+        <div class="flex justify-between items-center border-b border-stone-200 dark:border-stone-800 pb-3 mb-4">
+          <div>
+            <h3 class="text-lg font-bold text-stone-900 dark:text-stone-100">{{ $t('actions.process_return') }}</h3>
+            <p class="text-xs text-stone-500 font-mono">Invoice: {{ sale.reference_no }}</p>
+          </div>
+          <button @click="showReturnModal = false" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
+        </div>
+
+        <div class="space-y-3 max-h-64 overflow-y-auto pr-1 mb-4">
+          <div 
+            v-for="item in returnItemsState" 
+            :key="item.id" 
+            class="p-3 rounded-2xl border border-stone-200 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/50 flex items-center justify-between gap-4"
+          >
+            <div class="flex-1 min-w-0">
+              <p class="text-sm font-semibold truncate text-stone-900 dark:text-stone-100">{{ item.name }}</p>
+              <p class="text-xs text-stone-500 font-mono">
+                ${{ item.price.toFixed(2) }}/{{ item.unit }} • Bought: {{ item.quantity }} {{ item.unit }}
+                <span v-if="item.discount > 0" class="text-emerald-600 dark:text-emerald-400 font-medium ml-1">
+                  (-{{ item.discountType === 'fixed' ? `$${item.discount.toFixed(2)}` : `${item.discount}%` }})
+                </span>
+                <span v-if="item.previously_returned > 0" class="text-rose-500 font-medium ml-1">
+                  (Returned: {{ item.previously_returned }})
+                </span>
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <label class="text-xs font-medium text-stone-500">Return Qty:</label>
+              <input 
+                v-model.number="item.returnQty" 
+                type="number" 
+                step="any" 
+                min="0" 
+                :max="item.maxReturnable" 
+                class="w-20 p-1.5 border border-stone-300 dark:border-stone-700 rounded-xl text-center font-medium text-sm bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 font-mono"
+              />
+              <span class="text-xs text-stone-500 font-mono">{{ item.unit }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-5 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
+          <div>
+            <span class="text-xs uppercase font-medium text-stone-500">Refund Amount Due:</span>
+            <p class="text-xl font-bold font-mono text-[#8B263E] dark:text-[#E6C98A]">${{ calculatedRefundTotal.toFixed(2) }}</p>
+          </div>
+          <div class="text-right text-xs text-stone-500">
+            <span>In KHR (approx):</span>
+            <p class="font-bold text-sm text-[#C5A059]">៛{{ (calculatedRefundTotal * 4050).toLocaleString() }}</p>
+          </div>
+        </div>
+
+        <div class="flex gap-3 justify-end">
+          <button @click="showReturnModal = false" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
+            {{ $t('actions.cancel') }}
+          </button>
+          <button 
+            @click="submitReturn" 
+            :disabled="calculatedRefundTotal <= 0" 
+            class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
+          >
+            Confirm Return & Restock
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { usePosState } from '~/composables/usePosState'
+import { useStoreBranding } from '~/composables/useStoreBranding'
+import { printA5InvoiceIsolated } from '~/utils/invoicePrint'
+
+const route = useRoute()
+const { sales, processSaleReturn } = usePosState()
+const { showAlert } = useUiAlert()
+const { storeNameEn, storeNameKm, storeAddress, storePhone } = useStoreBranding()
+
+const activeViewTab = ref('a5')
+const saleId = computed(() => route.query.id)
+
+const sale = computed(() => {
+  if (!saleId.value) return null
+  return sales.value.find(s => String(s.id) === String(saleId.value)) ?? null
+})
+
+const triggerPrint = () => {
+  if (sale.value?.id) {
+    printA5InvoiceIsolated(sale.value.id, { from: 'sales' })
+  } else {
+    window.print()
+  }
+}
+
+// Return Modal
+const showReturnModal = ref(false)
+const returnItemsState = ref([])
+
+const openReturnModal = () => {
+  if (!sale.value) return
+  returnItemsState.value = sale.value.items.map(item => {
+    const prevReturned = item.returned_quantity || 0
+    const maxReturnable = Math.max(0, item.quantity - prevReturned)
+    return {
+      id: item.id,
+      productId: item.product_id,
+      name: item.name,
+      price: item.price,
+      quantity: item.quantity,
+      unit: item.unit,
+      discount: item.discount || 0,
+      discountType: item.discountType || 'percent',
+      previously_returned: prevReturned,
+      maxReturnable,
+      returnQty: 0
+    }
+  })
+  showReturnModal.value = true
+}
+
+const calculatedRefundTotal = computed(() => {
+  return returnItemsState.value.reduce((sum, item) => {
+    const qty = Math.min(item.maxReturnable, Math.max(0, Number(item.returnQty) || 0))
+    const effectiveUnitPrice = item.discountType === 'fixed'
+      ? Math.max(0, item.price - (item.discount || 0))
+      : item.price * (1 - ((item.discount || 0) / 100))
+    return sum + (qty * effectiveUnitPrice)
+  }, 0)
+})
+
+const submitReturn = () => {
+  if (!sale.value) return
+
+  const itemsToReturn = returnItemsState.value
+    .filter(item => Number(item.returnQty) > 0)
+    .map(item => {
+      const effectiveUnitPrice = item.discountType === 'fixed'
+        ? Math.max(0, item.price - (item.discount || 0))
+        : item.price * (1 - ((item.discount || 0) / 100))
+      return {
+        itemId: item.id,
+        productId: item.productId,
+        quantity: Number(item.returnQty),
+        refundAmount: Number(item.returnQty) * effectiveUnitPrice
+      }
+    })
+
+  if (itemsToReturn.length === 0) {
+    showAlert("Please enter a return quantity greater than 0.", "Warning", "warning")
+    return
+  }
+
+  processSaleReturn(sale.value.id, itemsToReturn)
+  showAlert(`Refund of $${calculatedRefundTotal.value.toFixed(2)} recorded. Fabric items restocked to inventory!`, "Return Processed", "success")
+  showReturnModal.value = false
+}
+</script>

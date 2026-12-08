@@ -1,0 +1,237 @@
+@import "tailwindcss/index.css";
+@config "../../tailwind.config.js";
+
+:root {
+  --surface-canvas: #131114;
+  --surface-card: #1C181C;
+  --surface-input: #262126;
+}
+
+@layer base {
+  body {
+    @apply bg-[#F6F3EE] dark:bg-[#121013] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-300;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Optimize line height for Khmer text elements to prevent subscript clipping */
+  :lang(km), .font-khmer {
+    font-family: 'Kantumruy Pro', 'Noto Sans Khmer', 'Plus Jakarta Sans', system-ui, sans-serif;
+    line-height: 1.55;
+  }
+
+  /* Universal Custom Select Styling */
+  select, .app-select {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%23888888' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1.25em 1.25em;
+    padding-right: 2.25rem;
+  }
+  
+  select option {
+    background-color: #FFFFFF;
+    color: #1C1917;
+  }
+  
+  .dark select option {
+    background-color: #1C181C;
+    color: #F5F5F4;
+  }
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(160, 150, 140, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(160, 150, 140, 0.5);
+}
+
+/* Modern Card Hover & Press Effects */
+.card-hover {
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.28s ease;
+}
+.card-hover:hover {
+  transform: translateY(-3px);
+}
+.card-hover:active {
+  transform: scale(0.985);
+}
+
+/* Button & Pill Interactive Press */
+.btn-press {
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), filter 0.15s ease, box-shadow 0.15s ease;
+}
+.btn-press:hover {
+  filter: brightness(1.03);
+}
+.btn-press:active {
+  transform: scale(0.96);
+}
+
+/* Subtle Pulsing Animation */
+@keyframes softPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.75;
+  }
+}
+
+.pulse-dot {
+  animation: softPulse 2.5s infinite ease-in-out;
+}
+
+/* ============================================================
+   PAGE INTRO & OUTRO TRANSITIONS
+   Silky, luxurious boutique transition curves with subtle
+   vertical displacement, soft blur, and scale micro-motion
+   ============================================================ */
+
+/* Page Leaving (Outro) */
+.page-leave-active {
+  transition: opacity 0.16s cubic-bezier(0.4, 0, 1, 1),
+              transform 0.16s cubic-bezier(0.4, 0, 1, 1),
+              filter 0.16s cubic-bezier(0.4, 0, 1, 1);
+  will-change: opacity, transform, filter;
+  pointer-events: none;
+}
+.page-leave-from {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.995);
+  filter: blur(2px);
+}
+
+/* Page Entering (Intro) */
+.page-enter-active {
+  transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+              filter 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform, filter;
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(12px) scale(0.995);
+  filter: blur(3px);
+}
+.page-enter-to {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+}
+
+/* Header Title Transition */
+.title-fade-enter-active {
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.title-fade-leave-active {
+  transition: opacity 0.14s cubic-bezier(0.4, 0, 1, 1),
+              transform 0.14s cubic-bezier(0.4, 0, 1, 1);
+}
+.title-fade-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.title-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* Layout Switch Transition */
+.layout-enter-active,
+.layout-leave-active {
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.layout-enter-from,
+.layout-leave-to {
+  opacity: 0;
+}
+
+/* Custom Dropdown & Popover Spring Animation */
+.dropdown-pop-enter-active {
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top right;
+}
+.dropdown-pop-leave-active {
+  transition: opacity 0.14s cubic-bezier(0.4, 0, 1, 1),
+              transform 0.14s cubic-bezier(0.4, 0, 1, 1);
+  transform-origin: top right;
+}
+.dropdown-pop-enter-from {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+}
+.dropdown-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.96);
+}
+
+/* Accessibility: Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active,
+  .title-fade-enter-active,
+  .title-fade-leave-active,
+  .layout-enter-active,
+  .layout-leave-active,
+  .dropdown-pop-enter-active,
+  .dropdown-pop-leave-active {
+    transition: opacity 0.1s ease !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}
+
+/* ============================================================
+   STRICT PRINT ISOLATION RULES
+   Guarantees that screen UI, dialogs, modals, and overlays
+   are never printed, even if print is invoked from the parent window.
+   ============================================================ */
+@media print {
+  /* Hide all modal backdrops, dialogs, toolbars, and controls */
+  [role="dialog"],
+  [aria-modal="true"],
+  .fixed.inset-0,
+  header:not(.print\:block),
+  aside:not(.print\:block),
+  nav:not(.print\:block),
+  button:not(.print\:block),
+  input:not(.print\:block),
+  .print\:hidden {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+
+  /* Reset document background to pure white with no margins */
+  html, body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+}
