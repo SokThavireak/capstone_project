@@ -13,7 +13,7 @@
         </NuxtLink>
         <div>
           <h1 class="text-xl md:text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-100">
-            Invoice #{{ sale?.reference_no || 'NOT FOUND' }}
+            Invoice #{{ sale?.reference_no || (loadingSale ? 'Loading?' : loadError || 'Not found') }}
           </h1>
           <p class="text-xs md:text-sm text-stone-500 dark:text-stone-400 mt-0.5">
             Date: {{ sale?.date || '-' }} | Time: {{ sale?.time || '-' }}
@@ -50,8 +50,8 @@
           </svg>
           <span>{{ $t('actions.print') }}</span>
         </button>
-        <button 
-          @click="openReturnModal" 
+        <button
+          v-if="canManageSales && sale.items.some(item => remainingQuantity(item) > 0)" @click="openReturnModal"
           class="flex-1 md:flex-none bg-[#8B263E] hover:bg-[#721F32] text-white px-4 py-2 rounded-xl font-medium shadow-sm transition whitespace-nowrap text-xs cursor-pointer"
         >
           {{ $t('actions.process_return') }}
@@ -139,7 +139,7 @@
                     <span v-else class="text-stone-400">-</span>
                   </td>
                   <td class="p-4 font-mono text-right font-medium">
-                    ${{ ((item.price * item.quantity) - (item.discount || 0)).toFixed(2) }}
+                    ${{ Number(item.net_line_total ?? 0).toFixed(2) }}
                   </td>
                 </tr>
               </tbody>
@@ -168,17 +168,17 @@
               <span>Item Discounts</span>
               <span class="font-mono text-rose-500">-${{ sale.itemDiscounts.toFixed(2) }}</span>
             </div>
-            <div class="flex justify-between text-sm text-stone-500" v-if="sale.globalDiscount > 0">
+            <div class="flex justify-between text-sm text-stone-500" v-if="orderDiscount > 0">
               <span>Order Discount</span>
-              <span class="font-mono text-rose-500">-${{ sale.globalDiscount.toFixed(2) }}</span>
+              <span class="font-mono text-rose-500">-${{ orderDiscount.toFixed(2) }}</span>
             </div>
             <div class="pt-3 border-t border-stone-200/80 dark:border-stone-800 flex justify-between items-baseline">
               <span class="font-bold text-stone-900 dark:text-stone-100">Total USD</span>
               <span class="font-mono text-2xl font-bold text-[#8B263E] dark:text-[#E6C98A]">${{ (sale.total || sale.grand_total || 0).toFixed(2) }}</span>
             </div>
             <div class="flex justify-between text-xs text-stone-500 font-mono">
-              <span>Total KHR (approx)</span>
-              <span>៛{{ ((sale.total || sale.grand_total || 0) * 4050).toLocaleString() }}</span>
+              <span>Total KHR</span>
+              <span>៛{{ (sale.totalKHR ?? 0).toLocaleString() }}</span>
             </div>
           </div>
         </div>
@@ -210,7 +210,7 @@
             <h3 class="text-lg font-bold text-stone-900 dark:text-stone-100">{{ $t('actions.process_return') }}</h3>
             <p class="text-xs text-stone-500 font-mono">Invoice: {{ sale.reference_no }}</p>
           </div>
-          <button @click="showReturnModal = false" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
+          <button @click="showReturnModal = false" :disabled="submittingReturn" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
         </div>
 
         <div class="space-y-3 max-h-64 overflow-y-auto pr-1 mb-4">
@@ -250,21 +250,21 @@
         <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-5 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
           <div>
             <span class="text-xs uppercase font-medium text-stone-500">Refund Amount Due:</span>
-            <p class="text-xl font-bold font-mono text-[#8B263E] dark:text-[#E6C98A]">${{ calculatedRefundTotal.toFixed(2) }}</p>
+            <p class="text-xl font-bold font-mono text-[#8B263E] dark:text-[#E6C98A]">${{ refund.usd.toFixed(2) }}</p>
           </div>
           <div class="text-right text-xs text-stone-500">
             <span>In KHR (approx):</span>
-            <p class="font-bold text-sm text-[#C5A059]">៛{{ (calculatedRefundTotal * 4050).toLocaleString() }}</p>
+            <p class="font-bold text-sm text-[#C5A059]">៛{{ refund.khr.toLocaleString() }}</p>
           </div>
         </div>
 
         <div class="flex gap-3 justify-end">
-          <button @click="showReturnModal = false" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
+          <button @click="showReturnModal = false" :disabled="submittingReturn" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
             {{ $t('actions.cancel') }}
           </button>
           <button 
             @click="submitReturn" 
-            :disabled="calculatedRefundTotal <= 0" 
+            :disabled="submittingReturn || !canReturn"
             class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
           >
             Confirm Return & Restock
@@ -276,93 +276,100 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import Decimal from 'decimal.js'
+import { refundPreview, remainingQuantity, returnLines } from '~/utils/saleWorkflow'
 import { useRoute } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 import { useStoreBranding } from '~/composables/useStoreBranding'
 import { printA5InvoiceIsolated } from '~/utils/invoicePrint'
 
 const route = useRoute()
-const { sales, processSaleReturn } = usePosState()
+const { sales, processSaleReturn, fetchSale, refreshCatalog, currentUser, recordInvoicePrint } = usePosState()
 const { showAlert } = useUiAlert()
 const { storeNameEn, storeNameKm, storeAddress, storePhone } = useStoreBranding()
 
+const canManageSales = computed(() => ['ADMIN', 'CASHIER'].includes(currentUser.value?.role))
 const activeViewTab = ref('a5')
 const saleId = computed(() => route.query.id)
+const loadedSale = ref(null)
+const loadError = ref('')
+const loadingSale = ref(true)
+
+watch(saleId, async (id, _, onCleanup) => {
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  loadedSale.value = null
+  loadError.value = ''
+  loadingSale.value = Boolean(id)
+  if (!id) return
+  try {
+    const result = await fetchSale(id)
+    if (!cancelled) loadedSale.value = result
+  } catch (error) {
+    if (!cancelled) loadError.value = error?.message || 'Could not load invoice.'
+  } finally {
+    if (!cancelled) loadingSale.value = false
+  }
+}, { immediate: true })
 
 const sale = computed(() => {
   if (!saleId.value) return null
-  return sales.value.find(s => String(s.id) === String(saleId.value)) ?? null
+  return sales.value.find(s => String(s.id) === String(saleId.value)) ?? loadedSale.value
 })
 
-const triggerPrint = () => {
-  if (sale.value?.id) {
-    printA5InvoiceIsolated(sale.value.id, { from: 'sales' })
-  } else {
-    window.print()
+const orderDiscount = computed(() => sale.value
+  ? Decimal.max(0, new Decimal(sale.value.subtotal).minus(sale.value.itemDiscounts).minus(sale.value.total)).toDecimalPlaces(2).toNumber()
+  : 0
+)
+
+const triggerPrint = async () => {
+  if (!sale.value?.id) return
+  void recordInvoicePrint(sale.value.id).catch(() => {})
+  if (!await printA5InvoiceIsolated(sale.value.id, { from: 'sales' })) {
+    await showAlert('Check your connection and try again.', 'Invoice Could Not Print', 'error')
   }
 }
 
 // Return Modal
 const showReturnModal = ref(false)
 const returnItemsState = ref([])
+const submittingReturn = ref(false)
 
 const openReturnModal = () => {
   if (!sale.value) return
   returnItemsState.value = sale.value.items.map(item => {
-    const prevReturned = item.returned_quantity || 0
-    const maxReturnable = Math.max(0, item.quantity - prevReturned)
     return {
-      id: item.id,
-      productId: item.product_id,
-      name: item.name,
-      price: item.price,
-      quantity: item.quantity,
-      unit: item.unit,
-      discount: item.discount || 0,
-      discountType: item.discountType || 'percent',
-      previously_returned: prevReturned,
-      maxReturnable,
+      ...item,
+      previously_returned: item.returned_quantity || 0,
+      maxReturnable: remainingQuantity(item),
       returnQty: 0
     }
   })
   showReturnModal.value = true
 }
 
-const calculatedRefundTotal = computed(() => {
-  return returnItemsState.value.reduce((sum, item) => {
-    const qty = Math.min(item.maxReturnable, Math.max(0, Number(item.returnQty) || 0))
-    const effectiveUnitPrice = item.discountType === 'fixed'
-      ? Math.max(0, item.price - (item.discount || 0))
-      : item.price * (1 - ((item.discount || 0) / 100))
-    return sum + (qty * effectiveUnitPrice)
-  }, 0)
+const refund = computed(() => refundPreview(returnItemsState.value, sale.value?.exchange_rate ?? 0))
+const canReturn = computed(() => {
+  const lines = returnLines(returnItemsState.value)
+  return lines.length > 0 && returnItemsState.value.every(item => Number(item.returnQty) <= item.maxReturnable)
 })
 
-const submitReturn = () => {
-  if (!sale.value) return
+const submitReturn = async () => {
+  const invoice = sale.value
+  if (!invoice || submittingReturn.value || !canReturn.value) return
 
-  const itemsToReturn = returnItemsState.value
-    .filter(item => Number(item.returnQty) > 0)
-    .map(item => {
-      const effectiveUnitPrice = item.discountType === 'fixed'
-        ? Math.max(0, item.price - (item.discount || 0))
-        : item.price * (1 - ((item.discount || 0) / 100))
-      return {
-        itemId: item.id,
-        productId: item.productId,
-        quantity: Number(item.returnQty),
-        refundAmount: Number(item.returnQty) * effectiveUnitPrice
-      }
-    })
-
-  if (itemsToReturn.length === 0) {
-    showAlert("Please enter a return quantity greater than 0.", "Warning", "warning")
-    return
+  submittingReturn.value = true
+  try {
+    const result = await processSaleReturn(invoice.id, returnLines(returnItemsState.value))
+    loadedSale.value = result.sale
+    showReturnModal.value = false
+    void refreshCatalog().catch(() => {})
+    await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Return Failed', 'error')
+  } finally {
+    submittingReturn.value = false
   }
-
-  processSaleReturn(sale.value.id, itemsToReturn)
-  showAlert(`Refund of $${calculatedRefundTotal.value.toFixed(2)} recorded. Fabric items restocked to inventory!`, "Return Processed", "success")
-  showReturnModal.value = false
 }
 </script>

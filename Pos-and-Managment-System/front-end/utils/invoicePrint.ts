@@ -52,44 +52,53 @@ export function printA5InvoiceIsolated(
     frame.style.opacity = '0'
     frame.style.pointerEvents = 'none'
 
-    let hasPrinted = false
-
-    const doPrint = () => {
-      if (hasPrinted) return
-      hasPrinted = true
-
-      try {
-        const frameWindow = frame?.contentWindow
-        if (!frameWindow) {
-          window.open(url, '_blank')
-          resolve(true)
-          return
-        }
-
-        frameWindow.focus()
-        setTimeout(() => {
-          frameWindow.print()
-          resolve(true)
-        }, 250)
-      } catch (err) {
-        console.warn('Iframe printing encountered an issue, opening dedicated print tab:', err)
-        window.open(url, '_blank')
-        resolve(true)
-      }
+    let observer: MutationObserver | undefined
+    let finished = false
+    const finish = (printed: boolean) => {
+      if (finished) return
+      finished = true
+      clearTimeout(timeout)
+      observer?.disconnect()
+      if (!printed) frame.remove()
+      resolve(printed)
     }
+    const timeout = setTimeout(() => finish(false), 10000)
 
     frame.onload = () => {
-      doPrint()
+      const document = frame.contentDocument
+      const frameWindow = frame.contentWindow
+      if (!document || !frameWindow) {
+        finish(false)
+        return
+      }
+
+      const ready = () => document.querySelector('[data-invoice-ready]')
+      const print = async () => {
+        try {
+          await document.fonts.ready
+          if (finished) return
+          frameWindow.focus()
+          frameWindow.print()
+          finish(true)
+        } catch {
+          finish(false)
+        }
+      }
+
+      if (ready()) {
+        void print()
+        return
+      }
+
+      observer = new MutationObserver(() => {
+        if (!ready()) return
+        observer?.disconnect()
+        void print()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
     }
 
-    document.body.appendChild(frame)
     frame.src = url
-
-    // Fallback timer if onload does not fire within 3 seconds
-    setTimeout(() => {
-      if (!hasPrinted) {
-        doPrint()
-      }
-    }, 3000)
+    document.body.appendChild(frame)
   })
 }

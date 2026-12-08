@@ -34,7 +34,8 @@
       <FormsGroupForm 
         :initial-data="initialData" 
         :is-edit="true" 
-        @submit="handleUpdate" 
+        :saving="saving"
+        @submit="handleUpdate"
       />
     </div>
   </div>
@@ -76,13 +77,18 @@ onMounted(() => {
   }
 })
 
-const handleUpdate = (data) => {
-  const success = updateGroup(groupId.value, data)
-  if (success) {
-    showAlert(`Role "${data.name}" updated successfully!`, "Updated", "success")
-    router.push('/groups')
-  } else {
-    showAlert("Could not update role. The record may no longer exist.", "Error", "error")
+const saving = ref(false)
+const handleUpdate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await updateGroup(groupId.value, data)
+    await router.push('/groups')
+    await showAlert('Role group updated.', 'Saved', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Could Not Update Role Group', 'error')
+  } finally {
+    saving.value = false
   }
 }
 </script>

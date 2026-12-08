@@ -12,7 +12,7 @@
       </div>
       <div class="flex relative w-full md:w-auto gap-2 md:gap-4">
         <NuxtLink 
-          to="/pos" 
+          v-if="canManageSales" to="/pos"
           class="w-full md:w-auto bg-[#8B263E] hover:bg-[#721F32] text-white px-5 py-2.5 rounded-xl font-medium text-xs md:text-sm shadow-sm transition whitespace-nowrap text-center inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -74,25 +74,25 @@
               <td class="p-4 text-xs font-medium text-stone-700 dark:text-stone-300">{{ sale.created_by || 'Admin User' }}</td>
               <td class="p-4">
                 <span 
-                  :class="sale.sale_status?.includes('Returned') 
+                  :class="['returned', 'partial_return'].includes(sale.sale_status)
                     ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-800/60' 
-                    : (sale.sale_status === 'Completed' || sale.sale_status === 'Handed Over' || sale.sale_status === 'Completed (Handed Over)' 
+                    : (sale.sale_status === 'completed' && (sale.order_type !== 'tailoring' || sale.fulfillment_status === 'delivered')
                       ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60' 
                       : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800/60')" 
-                  class="px-2.5 py-0.5 rounded-full text-[11px] font-medium border"
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-medium border capitalize"
                 >
-                  {{ sale.sale_status || 'Completed' }}
+                  {{ (sale.order_type === 'tailoring' && sale.sale_status === 'completed' ? (sale.fulfillment_status || 'pending') : sale.sale_status || 'completed').replaceAll('_', ' ') }}
                 </span>
               </td>
               <td class="p-4">
                 <span :class="{
-                  'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60': sale.payment_status === 'Paid',
-                  'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-800/60': sale.payment_status === 'Refunded',
-                  'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800/60': sale.payment_status?.includes('Partial')
-                }" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium border">
-                  {{ sale.payment_status || 'Paid' }}
+                  'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60': sale.payment_status === 'paid',
+                  'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-800/60': sale.payment_status === 'refunded',
+                  'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800/60': sale.payment_status?.includes('partial')
+                }" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium border capitalize">
+                  {{ (sale.payment_status || 'paid').replaceAll('_', ' ') }}
                 </span>
-                <div class="text-[11px] text-stone-400 mt-0.5">{{ sale.payment_method || 'ABA / KHQR' }}</div>
+                <div class="text-[11px] text-stone-400 mt-0.5">{{ sale.payment_method === 'khqr' ? 'KHQR' : sale.payment_method || '?' }}</div>
               </td>
               <td class="p-4 text-right">
                 <div class="font-mono tabular-nums font-bold text-sm text-[#8B263E] dark:text-[#E6C98A]">${{ (sale.grand_total || sale.total || 0).toFixed(2) }}</div>
@@ -108,14 +108,14 @@
                     {{ $t('actions.view') }}
                   </NuxtLink>
                   <button 
-                    @click="openUpdateModal(sale)" 
+                    v-if="canManageSales && sale.order_type === 'tailoring'" @click="openUpdateModal(sale)"
                     class="px-2.5 py-1 text-xs font-medium rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 transition inline-flex items-center gap-1 cursor-pointer" 
                     title="Update Status"
                   >
                     {{ $t('actions.update_status') }}
                   </button>
                   <button 
-                    @click="openReturnModal(sale)" 
+                    v-if="canManageSales && sale.items.some(item => remainingQuantity(item) > 0)" @click="openReturnModal(sale)"
                     class="px-2.5 py-1 text-xs font-medium rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition inline-flex items-center gap-1 cursor-pointer" 
                     title="Return / Exchange"
                   >
@@ -137,7 +137,7 @@
             <h3 class="text-lg font-bold text-stone-900 dark:text-stone-100">{{ $t('actions.process_return') }}</h3>
             <p class="text-xs text-stone-500 font-mono">Invoice: {{ returnSale.reference_no }}</p>
           </div>
-          <button @click="showReturnModal = false" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
+          <button @click="showReturnModal = false" :disabled="submittingReturn" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
         </div>
 
         <p class="text-xs text-stone-500 mb-4">
@@ -178,21 +178,21 @@
         <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-5 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
           <div>
             <span class="text-xs uppercase font-medium text-stone-500">Refund Amount Due:</span>
-            <p class="text-xl font-bold font-mono tabular-nums text-[#8B263E] dark:text-[#E6C98A]">${{ calculatedRefundTotal.toFixed(2) }}</p>
+            <p class="text-xl font-bold font-mono tabular-nums text-[#8B263E] dark:text-[#E6C98A]">${{ refund.usd.toFixed(2) }}</p>
           </div>
           <div class="text-right text-xs text-stone-500">
             <span>In KHR (approx):</span>
-            <p class="font-bold text-sm font-mono tabular-nums text-[#C5A059]">៛{{ (calculatedRefundTotal * 4100).toLocaleString() }}</p>
+            <p class="font-bold text-sm font-mono tabular-nums text-[#C5A059]">៛{{ refund.khr.toLocaleString() }}</p>
           </div>
         </div>
 
         <div class="flex gap-3 justify-end">
-          <button @click="showReturnModal = false" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
+          <button @click="showReturnModal = false" :disabled="submittingReturn" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
             {{ $t('actions.cancel') }}
           </button>
           <button 
             @click="submitReturn" 
-            :disabled="calculatedRefundTotal <= 0" 
+            :disabled="submittingReturn || !canReturn"
             class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
           >
             Confirm Return & Restock
@@ -208,28 +208,16 @@
           Update Sale: <span class="font-mono text-[#8B263E] dark:text-[#E6C98A]">{{ editingSale.reference_no }}</span>
         </h3>
         
-        <div class="space-y-4 mb-6">
-          <div>
-            <label class="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1.5">{{ $t('table.status') }}</label>
-            <AppSelect 
-              v-model="updateForm.sale_status" 
-              :options="saleStatusOptions" 
-            />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1.5">{{ $t('table.payment') }}</label>
-            <AppSelect 
-              v-model="updateForm.payment_status" 
-              :options="paymentStatusOptions" 
-            />
-          </div>
+        <div class="mb-6">
+          <label class="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1.5">Pickup status</label>
+          <AppSelect v-model="fulfillmentStatus" :options="fulfillmentOptions" />
         </div>
 
         <div class="flex gap-2.5 justify-end">
           <button @click="showUpdateModal = false; editingSale = null" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
             {{ $t('actions.cancel') }}
           </button>
-          <button @click="saveUpdateStatus" class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] text-white rounded-xl font-medium transition text-xs cursor-pointer shadow-sm">
+          <button @click="saveUpdateStatus" :disabled="updatingStatus" class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] text-white rounded-xl font-medium transition text-xs cursor-pointer shadow-sm">
             {{ $t('actions.save') }}
           </button>
         </div>
@@ -240,11 +228,13 @@
 
 <script setup>
 import { ref, computed } from 'vue'
+import { refundPreview, remainingQuantity, returnLines } from '~/utils/saleWorkflow'
 import { usePosState } from '~/composables/usePosState'
 
-const { sales, updateSale, processSaleReturn } = usePosState()
+const { sales, updateFulfillment, processSaleReturn, refreshCatalog, currentUser } = usePosState()
 const { showAlert } = useUiAlert()
 const { searchQuery } = useGlobalSearch()
+const canManageSales = computed(() => ['ADMIN', 'CASHIER'].includes(currentUser.value?.role))
 
 const filteredSales = computed(() => {
   if (!searchQuery.value.trim()) return sales.value
@@ -261,41 +251,32 @@ const filteredSales = computed(() => {
 
 const showUpdateModal = ref(false)
 const editingSale = ref(null)
-const saleStatusOptions = [
-  { value: 'Completed', label: 'Completed' },
-  { value: 'Handed Over', label: 'Handed Over' },
-  { value: 'Pick up later', label: 'Pick up later' },
-  { value: 'Cancelled', label: 'Cancelled' }
+const fulfillmentOptions = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'ready', label: 'Ready for Pickup' },
+  { value: 'delivered', label: 'Picked Up' }
 ]
-
-const paymentStatusOptions = [
-  { value: 'Paid', label: 'Paid' },
-  { value: 'Partial', label: 'Partial' },
-  { value: 'Unpaid', label: 'Unpaid' },
-  { value: 'Refunded', label: 'Refunded' }
-]
-
-const updateForm = ref({
-  sale_status: '',
-  payment_status: ''
-})
+const fulfillmentStatus = ref('pending')
+const updatingStatus = ref(false)
 
 const openUpdateModal = (sale) => {
   editingSale.value = sale
-  updateForm.value.sale_status = sale.sale_status || 'Completed'
-  updateForm.value.payment_status = sale.payment_status || 'Paid'
+  fulfillmentStatus.value = sale.fulfillment_status || 'pending'
   showUpdateModal.value = true
 }
 
-const saveUpdateStatus = () => {
-  if (editingSale.value) {
-    updateSale(editingSale.value.id, {
-      sale_status: updateForm.value.sale_status,
-      payment_status: updateForm.value.payment_status
-    })
-    showAlert("Sale status updated!", "Success", "success")
+const saveUpdateStatus = async () => {
+  if (!editingSale.value || updatingStatus.value) return
+  updatingStatus.value = true
+  try {
+    await updateFulfillment(editingSale.value.id, fulfillmentStatus.value)
     showUpdateModal.value = false
     editingSale.value = null
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Could Not Update Pickup', 'error')
+  } finally {
+    updatingStatus.value = false
   }
 }
 
@@ -303,64 +284,42 @@ const saveUpdateStatus = () => {
 const showReturnModal = ref(false)
 const returnSale = ref(null)
 const returnItemsState = ref([])
+const submittingReturn = ref(false)
 
 const openReturnModal = (sale) => {
   returnSale.value = sale
   returnItemsState.value = sale.items.map(item => {
-    const prevReturned = item.returned_quantity || 0
-    const maxReturnable = Math.max(0, item.quantity - prevReturned)
     return {
-      id: item.id,
-      productId: item.product_id,
-      name: item.name,
-      price: item.price,
-      discount: item.discount || 0,
-      discountType: item.discountType || 'percent',
-      quantity: item.quantity,
-      unit: item.unit,
-      previously_returned: prevReturned,
-      maxReturnable,
+      ...item,
+      previously_returned: item.returned_quantity || 0,
+      maxReturnable: remainingQuantity(item),
       returnQty: 0
     }
   })
   showReturnModal.value = true
 }
 
-const calculatedRefundTotal = computed(() => {
-  return returnItemsState.value.reduce((sum, item) => {
-    const qty = Math.min(item.maxReturnable, Math.max(0, Number(item.returnQty) || 0))
-    const effectiveUnitPrice = item.discountType === 'fixed'
-      ? Math.max(0, item.price - (item.discount || 0))
-      : item.price * (1 - ((item.discount || 0) / 100))
-    return sum + (qty * effectiveUnitPrice)
-  }, 0)
+const refund = computed(() => refundPreview(returnItemsState.value, returnSale.value?.exchange_rate ?? 0))
+const canReturn = computed(() => {
+  const lines = returnLines(returnItemsState.value)
+  return lines.length > 0 && returnItemsState.value.every(item => Number(item.returnQty) <= item.maxReturnable)
 })
 
-const submitReturn = () => {
-  if (!returnSale.value) return
+const submitReturn = async () => {
+  const invoice = returnSale.value
+  if (!invoice || submittingReturn.value || !canReturn.value) return
 
-  const itemsToReturn = returnItemsState.value
-    .filter(item => Number(item.returnQty) > 0)
-    .map(item => {
-      const effectiveUnitPrice = item.discountType === 'fixed'
-        ? Math.max(0, item.price - (item.discount || 0))
-        : item.price * (1 - ((item.discount || 0) / 100))
-      return {
-        itemId: item.id,
-        productId: item.productId,
-        quantity: Number(item.returnQty),
-        refundAmount: Number(item.returnQty) * effectiveUnitPrice
-      }
-    })
-
-  if (itemsToReturn.length === 0) {
-    showAlert("Please enter a return quantity greater than 0.", "Warning", "warning")
-    return
+  submittingReturn.value = true
+  try {
+    const result = await processSaleReturn(invoice.id, returnLines(returnItemsState.value))
+    returnSale.value = null
+    showReturnModal.value = false
+    void refreshCatalog().catch(() => {})
+    await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Return Failed', 'error')
+  } finally {
+    submittingReturn.value = false
   }
-
-  processSaleReturn(returnSale.value.id, itemsToReturn)
-  showAlert(`Refund of $${calculatedRefundTotal.value.toFixed(2)} recorded. Fabric items restocked to inventory!`, "Return Processed", "success")
-  showReturnModal.value = false
-  returnSale.value = null
 }
 </script>

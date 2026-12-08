@@ -252,6 +252,7 @@
 </template>
 
 <script setup lang="ts">
+import Decimal from 'decimal.js'
 import { computed } from 'vue'
 import { storeConfig } from '~/config/store.config'
 
@@ -281,16 +282,18 @@ const invoiceId = computed(() => {
 })
 
 const invoiceDate = computed(() => {
-  if (props.invoiceData?.date) return props.invoiceData.date
   if (props.invoiceData?.createdAt) {
     try {
-      return new Date(props.invoiceData.createdAt).toLocaleDateString('en-GB')
+      return new Date(props.invoiceData.createdAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Phnom_Penh' })
     } catch (e) {}
   }
-  return new Date().toLocaleDateString('en-GB')
+  return props.invoiceData?.date || new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Phnom_Penh' })
 })
 
 const invoiceTime = computed(() => {
+  if (props.invoiceData?.createdAt) {
+    return new Date(props.invoiceData.createdAt).toLocaleTimeString('en-GB', { timeZone: 'Asia/Phnom_Penh', hour: '2-digit', minute: '2-digit' })
+  }
   return props.invoiceData?.time || ''
 })
 
@@ -312,7 +315,7 @@ const paymentMethodLabel = computed(() => {
 
 // Dynamic Exchange Rate (Sale-specific or global rate)
 const currentExchangeRate = computed(() => {
-  return Number(props.invoiceData?.exchangeRate) || Number(props.exchangeRate) || 4050
+  return Number(props.invoiceData?.exchange_rate ?? props.invoiceData?.exchangeRate) || Number(props.exchangeRate) || 4050
 })
 
 const formattedExchangeRate = computed(() => {
@@ -338,7 +341,7 @@ const lineItems = computed(() => {
       }
     }
 
-    const subtotal = Math.max(0, (price * qty) - discountAmount)
+    const subtotal = Number(item.net_line_total ?? Math.max(0, (price * qty) - discountAmount))
 
     // Unit label in Khmer
     let unitLabel = item.unit || 'm'
@@ -368,6 +371,9 @@ const subtotalUSD = computed(() => {
 })
 
 const discountTotalUSD = computed(() => {
+  if (props.invoiceData?.exchange_rate && props.invoiceData?.total !== undefined) {
+    return Decimal.max(0, new Decimal(subtotalUSD.value).minus(props.invoiceData.total)).toDecimalPlaces(2).toNumber()
+  }
   if (props.invoiceData?.itemDiscounts !== undefined || props.invoiceData?.globalDiscount !== undefined) {
     return (Number(props.invoiceData.itemDiscounts) || 0) + (Number(props.invoiceData.globalDiscount) || 0)
   }
@@ -383,7 +389,7 @@ const totalUSD = computed(() => {
 })
 
 const formattedTotalKHR = computed(() => {
-  const riel = Math.round(totalUSD.value * currentExchangeRate.value)
+  const riel = props.invoiceData?.totalKHR ?? new Decimal(totalUSD.value).times(currentExchangeRate.value).toDecimalPlaces(0).toNumber()
   return new Intl.NumberFormat('km-KH').format(riel)
 })
 
@@ -392,7 +398,8 @@ const paidUSD = computed(() => {
     return Number(props.invoiceData.cash_tendered_usd)
   }
   if (props.invoiceData?.paidAmount !== undefined) return Number(props.invoiceData.paidAmount)
-  if (props.invoiceData?.payment_status === 'Paid') return totalUSD.value
+  if (props.invoiceData?.amount_paid !== undefined) return Number(props.invoiceData.amount_paid)
+  if (String(props.invoiceData?.payment_status).toLowerCase() === 'paid') return totalUSD.value
   return 0
 })
 

@@ -65,7 +65,7 @@
                 {{ item.quantity }}{{ item.unit }}
               </div>
             </div>
-            <span class="font-bold tabular-nums">${{ ((item.price || 0) * (item.quantity || 1) - (item.discount || 0)).toFixed(2) }}</span>
+            <span class="font-bold tabular-nums">${{ Number(item.net_line_total ?? item.price * item.quantity).toFixed(2) }}</span>
           </div>
         </div>
 

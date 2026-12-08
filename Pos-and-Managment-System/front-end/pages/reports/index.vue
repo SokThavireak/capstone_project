@@ -32,10 +32,10 @@
           <h2 class="font-semibold text-sm text-stone-900 dark:text-stone-100">
             Export History & Generated Documents
           </h2>
-          <p class="text-[11px] text-stone-400">Click download to export current reactive data directly to CSV</p>
+          <p class="text-[11px] text-stone-400">Download a saved CSV or generate a new report.</p>
         </div>
         <span class="text-xs font-mono text-stone-400">
-          {{ mockReports.length }} Archives Available
+          {{ reports.length }} Archives Available
         </span>
       </div>
 
@@ -52,8 +52,14 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-stone-100 dark:divide-stone-800/60 text-sm">
-            <tr 
-              v-for="report in mockReports" 
+            <tr v-if="loading || loadError || !reports.length">
+              <td colspan="5" class="p-5 text-center text-stone-500">
+                {{ loading ? 'Loading reports?' : loadError || 'No saved reports yet.' }}
+                <button v-if="loadError" type="button" class="ml-2 underline" @click="loadReports">Retry</button>
+              </td>
+            </tr>
+            <tr
+              v-for="report in reports"
               :key="report.id" 
               class="hover:bg-stone-50/80 dark:hover:bg-stone-800/40 transition"
             >
@@ -65,23 +71,23 @@
                   <div class="w-7 h-7 rounded-lg bg-[#C5A059]/15 text-[#C5A059] flex items-center justify-center font-bold text-[10px]">
                     CSV
                   </div>
-                  <span>{{ getReportTypeName(report.type_id) }}</span>
+                  <span>{{ reportLabels[report.report_type] }}</span>
                 </div>
               </td>
               <td class="py-3.5 px-5 text-xs text-stone-600 dark:text-stone-300">
                 <div class="flex items-center gap-2">
                   <div class="w-6 h-6 rounded-full bg-[#8B263E] text-white flex items-center justify-center text-[10px] font-bold">
-                    {{ getUserInitials(report.generated_by) }}
+                    {{ getUserInitials(report.actor_name) }}
                   </div>
-                  <span>{{ getUserName(report.generated_by) }}</span>
+                  <span>{{ report.actor_name || 'Staff' }}</span>
                 </div>
               </td>
               <td class="py-3.5 px-5 text-xs text-stone-500 font-mono">
-                {{ formatDate(report.generated_at) }}
+                {{ formatDate(report.created_at) }}
               </td>
               <td class="py-3.5 px-5 text-right">
                 <button 
-                  @click="downloadReport(report)" 
+                  @click="downloadReport(report)" :disabled="downloadingId !== null"
                   class="px-3 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-[#C5A059] hover:text-stone-950 text-stone-700 dark:text-stone-300 text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer ml-auto"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -130,7 +136,7 @@
             />
           </div>
 
-          <div class="grid grid-cols-2 gap-3 text-xs">
+          <div v-if="generateForm.type_id !== 'inventory'" class="grid grid-cols-2 gap-3 text-xs">
             <div>
               <label class="block text-stone-500 font-medium mb-1">Start Date</label>
               <input 
@@ -161,7 +167,7 @@
           <button 
             type="button" 
             @click="handleGenerateReport" 
-            :disabled="!generateForm.type_id" 
+            :disabled="!generateForm.type_id || isGenerating"
             class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-medium transition cursor-pointer shadow-sm"
           >
             {{ $t('actions.download_csv') }}
@@ -173,135 +179,90 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { usePosState } from '~/composables/usePosState'
-import { useUiAlert } from '~/composables/useUiAlert'
+import { onMounted, ref } from 'vue'
+import { useApi } from '~/composables/useApi'
 
-const { sales, products, adjustments } = usePosState()
+const api = useApi()
+const { showAlert } = useUiAlert()
 const showGenerateModal = ref(false)
+const generateForm = ref({ type_id: '', start_date: '', end_date: '' })
+const reports = ref([])
+const loading = ref(true)
+const loadError = ref('')
+const isGenerating = ref(false)
+const downloadingId = ref(null)
 
-const generateForm = ref({
-  type_id: '',
-  start_date: '',
-  end_date: ''
-})
-
-const reportTypeOptions = computed(() => [
-  { value: '', label: '-- Choose a dataset to export --' },
-  ...Object.values(mockReportTypes).map(t => ({
-    value: t.id,
-    label: `${t.name} (Live Data)`
-  }))
-])
-
-const mockReportTypes = {
-  1: { id: 1, name: 'Sales & Invoices Summary' },
-  2: { id: 2, name: 'Fabric Inventory & Bolt Stock' },
-  3: { id: 3, name: 'Stock Adjustment Audit Logs' }
+const reportLabels = {
+  sales: 'Sales & Invoices Summary',
+  inventory: 'Fabric Inventory & Bolt Stock',
+  adjustments: 'Stock Adjustment Audit Logs'
 }
+const reportTypeOptions = Object.entries(reportLabels).map(([value, label]) => ({ value, label }))
 
-const mockUsers = {
-  1: { id: 1, name: 'Admin User' },
-  2: { id: 2, name: 'Manager Seng' }
-}
+const getUserInitials = (name) => (name || 'Staff').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()
+const formatDate = (date) => new Date(date).toLocaleString('en-GB', { timeZone: 'Asia/Phnom_Penh' })
 
-const mockReports = ref([
-  {
-    id: 101,
-    type_id: 1,
-    generated_by: 1,
-    file_path: '/exports/sales_summary.csv',
-    generated_at: new Date(Date.now() - 86400000).toISOString()
-  },
-  {
-    id: 102,
-    type_id: 2,
-    generated_by: 1,
-    file_path: '/exports/inventory_status.csv',
-    generated_at: new Date(Date.now() - 3600000 * 4).toISOString()
+async function loadReports() {
+  loading.value = true
+  loadError.value = ''
+  try {
+    reports.value = await api.get('/reports/exports')
+  } catch (error) {
+    loadError.value = error?.message || 'Could not load report history.'
+  } finally {
+    loading.value = false
   }
-])
-
-const getReportTypeName = (typeId) => mockReportTypes[typeId]?.name || 'Custom Report'
-const getUserName = (userId) => mockUsers[userId]?.name || 'Admin User'
-const getUserInitials = (userId) => {
-  const name = getUserName(userId)
-  return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()
 }
 
-const formatDate = (dateString) => {
-  const date = new Date(dateString)
-  return date.toLocaleString()
-}
+onMounted(loadReports)
 
-const downloadCSV = (filename, csvString) => {
-  const blob = new Blob(["\uFEFF" + csvString], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.setAttribute("href", url)
-  link.setAttribute("download", filename)
-  document.body.appendChild(link)
+function downloadCSV(filename, content) {
+  const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8;' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
   link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-const buildRealReportCSV = (typeId) => {
-  if (Number(typeId) === 1) {
-    // Sales Summary
-    const header = "Invoice Ref,Date,Time,Customer,Phone,Cashier,Sale Status,Payment Status,Items Count,Total USD\n"
-    const rows = sales.value.map(s => {
-      const itemsCount = s.items ? s.items.length : 0
-      const total = s.grand_total || s.total || 0
-      return `"${s.reference_no || ''}","${s.date || ''}","${s.time || ''}","${(s.customer_name || '').replace(/"/g, '""')}","${s.customer_phone || ''}","${s.created_by || 'Admin'}","${s.sale_status || 'Completed'}","${s.payment_status || 'Paid'}",${itemsCount},${total.toFixed(2)}`
-    }).join("\n")
-    return header + rows
-  } else if (Number(typeId) === 2) {
-    // Inventory Status
-    const header = "SKU,Product Name,Category ID,Color,Cost USD,Price USD,Stock,Unit,Alert Qty\n"
-    const rows = products.value.map(p => {
-      return `"${p.code || ''}","${(p.name || '').replace(/"/g, '""')}",${p.category_id || 1},"${p.colorName || ''}",${(p.cost || 0).toFixed(2)},${(p.price || 0).toFixed(2)},${p.stock},"${p.unit || 'm'}",${p.alert_quantity || 0}`
-    }).join("\n")
-    return header + rows
-  } else {
-    // Adjustment Logs
-    const header = "Ref No,Date,Product Code,Product Name,Type,Quantity,Unit,Created By\n"
-    const rows = adjustments.value.map(a => {
-      return `"${a.reference_no || ''}","${a.date || ''}","${a.product_code || ''}","${(a.product_name || '').replace(/"/g, '""')}","${a.type}",${a.quantity},"${a.unit || 'm'}","${a.created_by || 'Admin'}"`
-    }).join("\n")
-    return header + rows
+async function handleGenerateReport() {
+  const { type_id: type, start_date: from, end_date: to } = generateForm.value
+  if (!type || isGenerating.value) return
+
+  const query = new URLSearchParams()
+  if (type !== 'inventory') {
+    if (from && to && from > to) {
+      await showAlert('Choose an end date on or after the start date.', 'Invalid Date Range', 'warning')
+      return
+    }
+    if (from) query.set('from', `${from}T00:00:00.000+07:00`)
+    if (to) query.set('to', `${to}T23:59:59.999+07:00`)
   }
-}
 
-const handleGenerateReport = () => {
-  if (!generateForm.value.type_id) return
-
-  const { showAlert } = useUiAlert()
-  const typeId = generateForm.value.type_id
-  showAlert("Generating authentic report from active store data...", "Generate Report", "success")
-  
-  showGenerateModal.value = false
-
-  const newReport = {
-    id: Math.floor(Math.random() * 1000) + 200,
-    type_id: typeId,
-    generated_by: 1,
-    file_path: `/exports/report_${typeId}_${Date.now()}.csv`,
-    generated_at: new Date().toISOString()
-  }
-  mockReports.value.unshift(newReport)
-
-  setTimeout(() => {
-    const csvData = buildRealReportCSV(typeId)
-    const reportName = getReportTypeName(typeId).replace(/\s+/g, '_').toLowerCase()
-    downloadCSV(`${reportName}_${newReport.id}.csv`, csvData)
+  isGenerating.value = true
+  try {
+    const report = await api.post(`/reports/export/${type}?${query}`)
+    showGenerateModal.value = false
     generateForm.value = { type_id: '', start_date: '', end_date: '' }
-  }, 600)
+    downloadCSV(report.filename, report.csv_content)
+    await loadReports()
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Report Export Failed', 'error')
+  } finally {
+    isGenerating.value = false
+  }
 }
 
-const downloadReport = (report) => {
-  const csvData = buildRealReportCSV(report.type_id)
-  const reportName = getReportTypeName(report.type_id).replace(/\s+/g, '_').toLowerCase()
-  downloadCSV(`${reportName}_${report.id}.csv`, csvData)
+async function downloadReport(report) {
+  if (downloadingId.value !== null) return
+  downloadingId.value = report.id
+  try {
+    const csv = await api.get(`/reports/exports/${report.id}/download`)
+    downloadCSV(report.filename, csv)
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Download Failed', 'error')
+  } finally {
+    downloadingId.value = null
+  }
 }
 </script>

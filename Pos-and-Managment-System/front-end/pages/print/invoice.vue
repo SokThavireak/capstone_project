@@ -27,7 +27,7 @@
       <div class="flex items-center gap-2">
         <button 
           type="button"
-          @click="triggerPrint"
+          @click="triggerPrint" :disabled="!targetInvoice"
           class="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#8B263E] hover:bg-[#721F32] text-white text-xs font-bold shadow-sm transition btn-press cursor-pointer"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#C5A059]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -41,7 +41,7 @@
     <!-- MAIN PREVIEW DESK: ISOLATED A5 SHEET ONLY -->
     <main class="flex-1 flex items-center justify-center p-4 sm:p-8 print:p-0">
       <div 
-        v-if="targetInvoice"
+        v-if="targetInvoice" data-invoice-ready
         class="bg-white shadow-2xl print:shadow-none rounded-xl print:rounded-none overflow-hidden border border-stone-300 dark:border-stone-800 print:border-none"
       >
         <InvoiceA5Invoice 
@@ -50,7 +50,7 @@
         />
       </div>
 
-      <!-- Not Found Fallback -->
+      <p v-else-if="loading" role="status" class="print:hidden">Loading invoice?</p>
       <div v-else class="text-center p-8 bg-white dark:bg-stone-900 rounded-3xl shadow-sm border border-stone-200 dark:border-stone-800 max-w-md print:hidden">
         <h2 class="text-lg font-bold text-stone-900 dark:text-stone-100 mb-1">Invoice Not Found</h2>
         <p class="text-xs text-stone-500 mb-4">No active or archived transaction matches this request.</p>
@@ -67,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
@@ -83,7 +83,7 @@ useHead({
 
 const route = useRoute()
 const router = useRouter()
-const { sales, activeCompletedInvoice, storeSettings } = usePosState()
+const { fetchSale, lookupSale, storeSettings, recordInvoicePrint } = usePosState()
 
 const exchangeRate = computed(() => storeSettings.value?.exchangeRate || 4050)
 
@@ -143,40 +143,33 @@ const sampleDemoInvoice = {
   exchangeRate: 4050
 }
 
-// Resolve transaction: check query `id` or `ref`, fallback to `activeCompletedInvoice`, or sample
-const targetInvoice = computed(() => {
-  const paramId = route.query.id as string | undefined
-  const paramRef = route.query.ref as string | undefined
+const targetInvoice = ref<Awaited<ReturnType<typeof fetchSale>> | typeof sampleDemoInvoice | null>(null)
+const loading = ref(true)
 
-  if (paramId === 'sample' || paramId === 'demo' || paramRef === 'sample') {
-    return sampleDemoInvoice
+watch(() => [route.query.id, route.query.ref], async ([id, reference], _, onCleanup) => {
+  if (!import.meta.client) return
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  loading.value = true
+  targetInvoice.value = null
+  try {
+    const key = String(reference || id || '')
+    if (['sample', 'demo', 'POS26/0030'].includes(key)) {
+      targetInvoice.value = sampleDemoInvoice
+    } else if (key) {
+      const invoice = /^\d+$/.test(key) && !reference ? await fetchSale(key) : await lookupSale(key)
+      if (!cancelled) targetInvoice.value = invoice
+    }
+  } catch {
+    // An unavailable invoice stays blank so it cannot print as a different sale.
+  } finally {
+    if (!cancelled) loading.value = false
   }
-
-  if (paramId) {
-    const found = sales.value.find(s => String(s.id) === String(paramId) || s.reference_no === paramId)
-    if (found) return found
-    if (paramId === 'POS26/0030') return sampleDemoInvoice
+  if (!cancelled && targetInvoice.value && route.query.auto === 'true') {
+    await nextTick()
+    if (!cancelled) triggerPrint()
   }
-
-  if (paramRef) {
-    const found = sales.value.find(s => s.reference_no === paramRef)
-    if (found) return found
-    if (paramRef === 'POS26/0030') return sampleDemoInvoice
-  }
-
-  // Fallback to active completed invoice from current POS session
-  if (activeCompletedInvoice.value) {
-    return activeCompletedInvoice.value
-  }
-
-  // Fallback to latest sale in memory if available
-  if (sales.value.length > 0) {
-    return sales.value[0]
-  }
-
-  // Default sample for isolated preview
-  return sampleDemoInvoice
-})
+}, { immediate: true })
 
 const backLabel = computed(() => {
   return route.query.from === 'sales' ? 'Back to Sales Ledger' : 'Back to POS Terminal'
@@ -193,17 +186,10 @@ const handleBack = () => {
 }
 
 const triggerPrint = () => {
+  if (typeof targetInvoice.value?.id === 'number') void recordInvoicePrint(targetInvoice.value.id).catch(() => {})
   window.print()
 }
 
-// Auto-print support if navigated with `?auto=true`
-onMounted(() => {
-  if (route.query.auto === 'true') {
-    setTimeout(() => {
-      window.print()
-    }, 300)
-  }
-})
 </script>
 
 <style scoped>

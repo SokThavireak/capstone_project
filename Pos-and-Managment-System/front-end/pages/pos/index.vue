@@ -96,6 +96,7 @@
 
     <!-- FAST TENDER & CHECKOUT MODAL -->
     <PosTenderModal
+      ref="tenderRef"
       v-model="showTenderModal"
       :cart="cart"
       :cart-total="cartTotal"
@@ -173,11 +174,13 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import Decimal from 'decimal.js'
 import { useHead } from '#imports'
 import { usePosState } from '~/composables/usePosState'
 import { useLayoutState } from '~/composables/useLayoutState'
 import { useUiAlert } from '~/composables/useUiAlert'
 
+import { checkoutTotals } from '~/utils/saleWorkflow'
 import { printA5InvoiceIsolated } from '~/utils/invoicePrint'
 
 useHead({
@@ -185,10 +188,12 @@ useHead({
 })
 
 const { toggleSidebar } = useLayoutState()
-const { products, categories, colors, sales, decrementStock, addSale, receiptCodeFormat, storeSettings, activeCompletedInvoice } = usePosState()
+const { products, categories, colors, sales, createSale, refreshCatalog, recordInvoicePrint, receiptCodeFormat, storeSettings, activeCompletedInvoice } = usePosState()
 const { showConfirm, showAlert } = useUiAlert()
 
 const headerRef = ref(null)
+const tenderRef = ref(null)
+let pendingCheckout
 
 // Navigation / Mobile Screen Mode
 const activeMobileTab = ref('catalog') // 'catalog' | 'cart'
@@ -290,40 +295,12 @@ const filteredAndSortedProducts = computed(() => {
 })
 
 // Cart Financial Calculations
-const cartSubtotal = computed(() => {
-  return cart.value.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0)
-})
-
-const cartItemDiscounts = computed(() => {
-  return cart.value.reduce((sum, item) => {
-    if (!item.discount || item.discount <= 0) return sum
-    const gross = (item.price || 0) * (item.quantity || 1)
-    if (item.discountType === 'percent') {
-      return sum + (gross * item.discount) / 100
-    }
-    return sum + Math.min(gross, item.discount)
-  }, 0)
-})
-
-const subtotalAfterItemDiscounts = computed(() => {
-  return Math.max(0, cartSubtotal.value - cartItemDiscounts.value)
-})
-
-const globalDiscountAmount = computed(() => {
-  if (!globalDiscount.value || globalDiscount.value <= 0) return 0
-  if (globalDiscountType.value === 'percent') {
-    return (subtotalAfterItemDiscounts.value * globalDiscount.value) / 100
-  }
-  return Math.min(subtotalAfterItemDiscounts.value, globalDiscount.value)
-})
-
-const cartTotal = computed(() => {
-  return Math.max(0, subtotalAfterItemDiscounts.value - globalDiscountAmount.value)
-})
-
-const cartTotalKHR = computed(() => {
-  return Math.round(cartTotal.value * exchangeRate.value)
-})
+const totals = computed(() => checkoutTotals(cart.value, globalDiscount.value, globalDiscountType.value, exchangeRate.value))
+const cartSubtotal = computed(() => totals.value.subtotal)
+const cartItemDiscounts = computed(() => totals.value.itemDiscounts)
+const globalDiscountAmount = computed(() => totals.value.orderDiscount)
+const cartTotal = computed(() => totals.value.total)
+const cartTotalKHR = computed(() => totals.value.totalKHR)
 
 // Cart & Catalog Handlers
 const togglePin = (item) => {
@@ -352,7 +329,7 @@ const addToCartWithCut = (product, cutLength = 1) => {
 
   const existingIdx = cart.value.findIndex(ci => ci.id === product.id)
   if (existingIdx >= 0) {
-    cart.value[existingIdx].quantity = Math.round((cart.value[existingIdx].quantity + cutLength) * 100) / 100
+    cart.value[existingIdx].quantity = new Decimal(cart.value[existingIdx].quantity).plus(cutLength).toDecimalPlaces(4).toNumber()
   } else {
     cart.value.push({
       cartItemId: `cart-${product.id}-${Date.now()}`,
@@ -376,7 +353,7 @@ const addToCartWithCut = (product, cutLength = 1) => {
 }
 
 const updateQuantity = (cartItem, delta) => {
-  const newQty = Math.round((cartItem.quantity + delta) * 100) / 100
+  const newQty = new Decimal(cartItem.quantity).plus(delta).toDecimalPlaces(4).toNumber()
   if (newQty <= 0) {
     const idx = cart.value.findIndex(i => i.cartItemId === cartItem.cartItemId)
     if (idx >= 0) cart.value.splice(idx, 1)
@@ -443,18 +420,20 @@ const onGlobalKeydown = (e) => {
   }
 
   if (e.key === 'Escape') {
+    if (isProcessing.value) return
     showTenderModal.value = false
     showPrecisionCutter.value = false
     showCustomerModal.value = false
     showRateModal.value = false
     showShortcutsModal.value = false
     showHistory.value = false
-    showStoreSettingsModal.value = false
     return
   }
 
   if (e.key === 'Enter' && showTenderModal.value) {
-    processCheckout(true)
+    if (e.repeat || e.target?.closest?.('button')) return
+    e.preventDefault()
+    tenderRef.value?.submit(true)
     return
   }
 
@@ -480,112 +459,88 @@ onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
 onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 // Process Checkout & Settlement
-const processCheckout = (shouldPrint = true) => {
-  if (isProcessing.value || cart.value.length === 0) return
+const processCheckout = async (shouldPrint, tender) => {
+  if (isProcessing.value || !cart.value.length) return
+
+  const form = checkoutForm.value
+  const payload = {
+    items: cart.value.map(item => ({
+      product_id: item.id,
+      quantity: item.quantity,
+      discount: item.discount || 0,
+      discountType: item.discountType || 'percent'
+    })),
+    global_discount: globalDiscount.value || 0,
+    global_discount_type: globalDiscountType.value,
+    customer_name: form.customer_name.trim(),
+    customer_phone: form.customer_phone.trim(),
+    order_type: form.sale_status_id === 2 ? 'tailoring' : 'direct',
+    pickup_date: form.pickup_date || undefined,
+    tailoring_note: form.tailoring_note || undefined,
+    exchange_rate: exchangeRate.value,
+    ...tender
+  }
 
   isProcessing.value = true
+  try {
+    const fingerprint = JSON.stringify(payload)
+    if (pendingCheckout?.fingerprint !== fingerprint) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+        byte.toString(16).padStart(2, '0')
+      ).join('')
+      pendingCheckout = { fingerprint, key }
+    }
 
-  const storedCounter = parseInt(localStorage.getItem('bpas_invoice_counter') || '0')
-  const newCounter = storedCounter + 1
-  localStorage.setItem('bpas_invoice_counter', String(newCounter))
-  const invoiceNo = `PK-${String(newCounter).padStart(5, '0')}`
-  const createdAt = new Date().toISOString()
-  const saleDate = new Date().toLocaleString()
-  const custName = checkoutForm.value.customer_name.trim() || 'Walk-in Client'
-  const custPhone = checkoutForm.value.customer_phone.trim() || ''
-  const isTailoring = checkoutForm.value.sale_status_id === 2
+    const sale = await createSale(payload, pendingCheckout.key)
+    pendingCheckout = undefined
+    completedInvoice.value = {
+      id: sale.id,
+      invoiceNo: sale.reference_no,
+      date: new Date(sale.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Phnom_Penh' }),
+      items: sale.items.map(item => ({ ...item, code: item.product_code })),
+      subtotal: sale.subtotal,
+      itemDiscounts: sale.itemDiscounts,
+      globalDiscount: sale.globalDiscount,
+      globalDiscountType: sale.globalDiscountType,
+      total: sale.total,
+      totalKHR: sale.totalKHR,
+      paymentMethod: sale.payment_method === 'cash' ? 'Cash' : 'ABA / KHQR (Scan)',
+      cashTenderedUSD: sale.cash_tendered_usd,
+      cashTenderedKHR: sale.cash_tendered_khr,
+      changeUSD: sale.change_usd,
+      changeKHR: sale.change_khr,
+      saleStatus: sale.order_type === 'tailoring' ? 'Custom Tailoring Order' : 'Direct Sale',
+      customerName: sale.customer_name || 'Walk-in Client',
+      customerPhone: sale.customer_phone
+    }
 
-  const finalTotalUSD = cartTotal.value
-  const finalTotalKHR = cartTotalKHR.value
-  const frozenItems = JSON.parse(JSON.stringify(cart.value))
-
-  // 1. Decrement Stock
-  decrementStock(cart.value)
-
-  // 2. Add Sale record
-  const saleRecord = {
-    id: Date.now(),
-    reference_no: invoiceNo,
-    date: saleDate,
-    createdAt,
-    items: frozenItems,
-    total: finalTotalUSD,
-    totalKHR: finalTotalKHR,
-    subtotal: cartSubtotal.value,
-    itemDiscounts: cartItemDiscounts.value,
-    globalDiscount: globalDiscount.value,
-    globalDiscountType: globalDiscountType.value,
-    sale_status_id: checkoutForm.value.sale_status_id,
-    sale_status: isTailoring ? 'Custom Tailoring Order' : 'Direct Sale (Handed Over)',
-    payment_status_id: 1,
-    payment_status: 'Paid',
-    payment_method_id: 2,
-    payment_method: 'ABA / KHQR (Scan)',
-    customer_name: custName,
-    customer_phone: custPhone,
-    pickup_date: checkoutForm.value.pickup_date || '',
-    tailoring_note: checkoutForm.value.tailoring_note || '',
-    created_by: 'Admin User',
-    grand_total: finalTotalUSD
-  }
-
-  addSale(saleRecord)
-
-  // 3. Receipt modal data
-  completedInvoice.value = {
-    invoiceNo,
-    date: saleDate,
-    items: frozenItems,
-    subtotal: cartSubtotal.value,
-    itemDiscounts: cartItemDiscounts.value,
-    globalDiscount: globalDiscount.value,
-    globalDiscountType: globalDiscountType.value,
-    total: finalTotalUSD,
-    totalKHR: finalTotalKHR,
-    paymentMethod: 'ABA / KHQR (Scan)',
-    cashTenderedUSD: finalTotalUSD,
-    cashTenderedKHR: 0,
-    changeUSD: 0,
-    changeKHR: 0,
-    saleStatus: isTailoring ? 'Custom Tailoring Order' : 'Direct Sale',
-    customerName: custName,
-    customerPhone: custPhone
-  }
-
-  showTenderModal.value = false
-
-  // Clear current active cart
-  cart.value = []
-  globalDiscount.value = 0
-  globalDiscountType.value = 'percent'
-  checkoutForm.value.customer_name = ''
-  checkoutForm.value.customer_phone = ''
-  checkoutForm.value.sale_status_id = 1
-  checkoutForm.value.pickup_date = ''
-  checkoutForm.value.tailoring_note = ''
-  isProcessing.value = false
-
-  // Save reference for standalone print route
-  activeCompletedInvoice.value = completedInvoice.value
-
-  // Show receipt modal
-  showReceiptModal.value = true
-
-  if (shouldPrint) {
-    setTimeout(() => {
-      triggerPrintA5()
-    }, 250)
+    startNewOrder()
+    activeCompletedInvoice.value = completedInvoice.value
+    showReceiptModal.value = true
+    if (shouldPrint) triggerPrintA5()
+    void refreshCatalog().catch(() => showAlert(
+      'The sale was saved. Reload the page to see current stock.', 'Stock Refresh Failed', 'warning'
+    ))
+  } catch (error) {
+    await showAlert(error?.message || 'Check your connection and retry the same order.', 'Checkout Failed', 'error')
+  } finally {
+    isProcessing.value = false
   }
 }
 
-const triggerPrintA5 = () => {
+const triggerPrintA5 = async () => {
   if (completedInvoice.value) {
     activeCompletedInvoice.value = completedInvoice.value
-    printA5InvoiceIsolated(completedInvoice.value.id || completedInvoice.value.invoiceNo, { from: 'pos' })
+    void recordInvoicePrint(completedInvoice.value.id).catch(() => {})
+    if (!await printA5InvoiceIsolated(completedInvoice.value.id, { from: 'pos' })) {
+      await showAlert('Reopen this sale from Sales History to print the invoice.', 'Invoice Could Not Print', 'error')
+    }
   }
 }
 
 const triggerPrintSlip = () => {
+  if (!completedInvoice.value?.id) return
+  void recordInvoicePrint(completedInvoice.value.id).catch(() => {})
   activePrintFormat.value = '80mm'
   setTimeout(() => {
     window.print()
@@ -611,10 +566,16 @@ const editPastSale = async (pastSale) => {
     const result = await showConfirm("Current order will be replaced with this past sale. Continue?", "Warning")
     if (!result.isConfirmed) return
   }
-  cart.value = JSON.parse(JSON.stringify(pastSale.items || []))
+  cart.value = (pastSale.items || []).map((item, index) => ({
+    ...item,
+    id: item.product_id,
+    cartItemId: `cart-${item.product_id}-${index}`,
+    code: item.product_code,
+    stock: products.value.find(product => product.id === item.product_id)?.stock ?? 0
+  }))
   checkoutForm.value.customer_name = pastSale.customer_name || ''
   checkoutForm.value.customer_phone = pastSale.customer_phone || ''
-  checkoutForm.value.sale_status_id = pastSale.sale_status_id || 1
+  checkoutForm.value.sale_status_id = pastSale.order_type === 'tailoring' ? 2 : 1
   showHistory.value = false
   showAlert(`Loaded sale ${pastSale.reference_no} into current order`, "Loaded", "info")
 }

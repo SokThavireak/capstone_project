@@ -60,9 +60,10 @@
 </template>
 
 <script setup>
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStoreBranding } from '~/composables/useStoreBranding'
+import { usePosState } from '~/composables/usePosState'
 
 definePageMeta({
   layout: 'auth'
@@ -70,6 +71,8 @@ definePageMeta({
 
 const router = useRouter()
 const { storeNameEn, storeNameKm, storeLogo } = useStoreBranding()
+const { login } = usePosState()
+const isSubmitting = ref(false)
 const form = reactive({
   username: '',
   password: ''
@@ -77,7 +80,19 @@ const form = reactive({
 
 const handleLogin = async () => {
   const { showAlert } = useUiAlert()
-  await showAlert(`Logging in with ${form.username}...`, 'Success', 'success')
-  router.push('/dashboard')
+  if (isSubmitting.value) return
+  isSubmitting.value = true
+  try {
+    await login(form.username, form.password)
+    router.push('/dashboard')
+  } catch (err) {
+    const msg =
+      err?.statusCode === 429
+        ? 'Too many login attempts. Please wait a minute and try again.'
+        : err?.message || 'Invalid username or password'
+    await showAlert(msg, 'Sign In Failed', 'error')
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>

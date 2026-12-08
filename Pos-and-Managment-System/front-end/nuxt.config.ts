@@ -34,6 +34,12 @@ export default defineNuxtConfig({
     port: 3000
   },
 
+  runtimeConfig: {
+    public: {
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:4000/api/v1'
+    }
+  },
+
   modules: [
     '@nuxtjs/color-mode',
     '@nuxtjs/i18n'

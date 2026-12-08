@@ -13,7 +13,7 @@
 
       <div class="flex items-center gap-2">
         <NuxtLink 
-          to="/adjustments/add" 
+          v-if="canAdjust" to="/adjustments/add"
           class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#8B263E] hover:bg-[#721F32] text-white text-xs sm:text-sm font-medium shadow-sm transition cursor-pointer"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -116,10 +116,11 @@
                     {{ $t('actions.view') }}
                   </NuxtLink>
                   <button 
-                    @click="handleDelete(adj)" 
+                    v-if="canAdjust && !adj.is_reversed && adj.type !== 'reversal'"
+                    @click="handleReverse(adj)" :disabled="reversing"
                     class="px-2.5 py-1 text-xs font-medium rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition inline-flex items-center gap-1 cursor-pointer"
                   >
-                    {{ $t('actions.delete') }}
+                    Reverse
                   </button>
                 </div>
               </td>
@@ -136,10 +137,12 @@ import { ref, computed } from 'vue'
 import { usePosState } from '~/composables/usePosState'
 import { useUiAlert } from '~/composables/useUiAlert'
 
-const { adjustments, deleteAdjustment } = usePosState()
+const { adjustments, reverseAdjustment, refreshCatalog, currentUser } = usePosState()
 const { showConfirm, showAlert } = useUiAlert()
 
 const searchQuery = ref('')
+const reversing = ref(false)
+const canAdjust = computed(() => ['ADMIN', 'AUDITOR'].includes(currentUser.value?.role))
 
 const filteredAdjustments = computed(() => {
   if (!searchQuery.value.trim()) return adjustments.value
@@ -151,11 +154,19 @@ const filteredAdjustments = computed(() => {
   )
 })
 
-const handleDelete = async (adj) => {
-  const result = await showConfirm(`Delete adjustment record ${adj.reference_no}?`, "Delete Adjustment")
-  if (result.isConfirmed) {
-    deleteAdjustment(adj.id)
-    showAlert(`Record ${adj.reference_no} removed.`, "Deleted", "success")
+const handleReverse = async (adjustment) => {
+  if (reversing.value) return
+  reversing.value = true
+  try {
+    const confirmation = await showConfirm(`Reverse ${adjustment.reference_no} and restore its stock change?`, 'Reverse Adjustment')
+    if (!confirmation.isConfirmed) return
+    const reversal = await reverseAdjustment(adjustment.id)
+    void refreshCatalog().catch(() => {})
+    await showAlert(`Reversal ${reversal.reference_no} recorded.`, 'Adjustment Reversed', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Reversal Failed', 'error')
+  } finally {
+    reversing.value = false
   }
 }
 </script>

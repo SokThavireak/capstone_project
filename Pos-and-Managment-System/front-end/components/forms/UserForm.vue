@@ -45,6 +45,19 @@
         </div>
       </div>
 
+      <div v-if="!isEdit">
+        <label for="staff-password" class="block text-xs md:text-sm font-medium mb-1.5">{{ $t('form.password') }}</label>
+        <input
+          id="staff-password"
+          v-model="password"
+          type="password"
+          autocomplete="new-password"
+          minlength="6"
+          required
+          class="w-full px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-950"
+        />
+      </div>
+
       <div class="border-b border-stone-200/80 dark:border-stone-800 pb-3 mt-8">
         <h2 class="text-sm font-semibold tracking-wider uppercase text-stone-900 dark:text-stone-100">Contact & Access</h2>
         <p class="text-xs text-stone-500 dark:text-stone-400 mt-0.5">Reachability and active login status</p>
@@ -55,7 +68,7 @@
           <label class="block text-xs md:text-sm font-medium mb-1.5 text-stone-700 dark:text-stone-300">{{ $t('form.email') }}</label>
           <input 
             v-model="form.email" 
-            type="email" 
+            type="email" required
             class="w-full px-4 py-2.5 bg-stone-50/50 dark:bg-stone-950/50 border border-stone-200 dark:border-stone-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] text-stone-900 dark:text-stone-100 text-sm transition" 
             placeholder="e.g. user@atelierpos.kh"
           />
@@ -89,7 +102,7 @@
           {{ $t('actions.cancel') }}
         </NuxtLink>
         <button 
-          type="submit" 
+          type="submit" :disabled="saving"
           class="bg-[#8B263E] hover:bg-[#721F32] text-white px-6 py-2.5 rounded-xl font-medium text-xs md:text-sm shadow-sm transition cursor-pointer"
         >
           {{ isEdit ? $t('actions.save_changes') : $t('actions.save') }}
@@ -111,11 +124,13 @@ interface UserFormData {
   email: string
   phone: string
   status_id: number
+  password?: string
 }
 
 const props = withDefaults(defineProps<{
   initialData?: Partial<UserFormData>
   isEdit?: boolean
+  saving?: boolean
 }>(), {
   initialData: () => ({
     name: '',
@@ -133,6 +148,7 @@ const emit = defineEmits<{
 }>()
 
 const { groups } = usePosState()
+const password = ref('')
 
 const groupOptions = computed(() => 
   groups.value.map(g => ({
@@ -143,6 +159,7 @@ const groupOptions = computed(() =>
 
 const userStatusOptions = [
   { value: 1, label: 'Active' },
+  { value: 2, label: 'Pending Approval' },
   { value: 0, label: 'Inactive' }
 ]
 
@@ -176,7 +193,8 @@ const handleSubmit = () => {
     group_id: Number(form.value.group_id),
     email: form.value.email.trim(),
     phone: form.value.phone.trim(),
-    status_id: Number(form.value.status_id)
+    status_id: Number(form.value.status_id),
+    ...(!props.isEdit ? { password: password.value } : {})
   })
 }
 </script>

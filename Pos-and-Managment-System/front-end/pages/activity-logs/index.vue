@@ -78,8 +78,14 @@
       </div>
     </div>
 
+    <!-- Admin-only guard -->
+    <div v-if="!isAdmin" class="bg-white dark:bg-stone-900 rounded-3xl shadow-sm border border-rose-200 dark:border-rose-900/50 p-10 text-center space-y-2">
+      <p class="text-base font-semibold text-rose-700 dark:text-rose-400">Administrator Access Required</p>
+      <p class="text-xs text-stone-500 dark:text-stone-400">Only administrators can view staff activity history.</p>
+    </div>
+
     <!-- Table Card -->
-    <div class="bg-white dark:bg-stone-900 rounded-3xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 overflow-hidden flex-grow flex flex-col">
+    <div v-else class="bg-white dark:bg-stone-900 rounded-3xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 overflow-hidden flex-grow flex flex-col">
       <div class="overflow-x-auto flex-grow">
         <table class="w-full text-left border-collapse">
           <thead class="bg-stone-50/80 dark:bg-stone-900/90 border-b border-stone-200/80 dark:border-stone-800 text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 sticky top-0 z-10">
@@ -141,7 +147,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useHead } from '#imports'
 import { usePosState } from '~/composables/usePosState'
 
@@ -149,7 +155,17 @@ useHead({
   title: 'Activity Logs - Pidan Khmer Silk'
 })
 
-const { activityLogs } = usePosState()
+const { activityLogs, currentUser, fetchMe, refreshActivityLogs } = usePosState()
+const isAdmin = computed(() => currentUser.value?.role === 'ADMIN')
+
+onMounted(async () => {
+  if (!currentUser.value) {
+    await fetchMe()
+  }
+  if (isAdmin.value) {
+    await refreshActivityLogs()
+  }
+})
 
 const showFilter = ref(false)
 const searchQuery = ref('')

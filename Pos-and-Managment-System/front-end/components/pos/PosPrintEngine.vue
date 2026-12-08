@@ -36,18 +36,18 @@
             <div class="truncate font-bold">{{ item.name }}</div>
             <div class="text-[10px] text-stone-600">({{ item.code }}) • {{ item.quantity }}{{ item.unit }}</div>
           </div>
-          <span class="tabular-nums">${{ ((item.price || 0) * (item.quantity || 1)).toFixed(2) }}</span>
+          <span class="tabular-nums">${{ Number(item.net_line_total ?? item.price * item.quantity).toFixed(2) }}</span>
         </div>
       </div>
 
       <div class="border-t-2 border-dashed border-stone-400 pt-2 mb-3">
         <div class="flex justify-between font-bold text-sm">
           <span>TOTAL:</span>
-          <span class="tabular-nums">${{ ((completedInvoice?.total || cartTotal) || 0).toFixed(2) }}</span>
+          <span class="tabular-nums">${{ (completedInvoice?.total ?? cartTotal).toFixed(2) }}</span>
         </div>
         <div class="flex justify-between font-bold text-xs mt-0.5">
           <span>TOTAL KHR:</span>
-          <span class="tabular-nums">៛{{ formatKHR(completedInvoice?.totalKHR || cartTotalKHR) }}</span>
+          <span class="tabular-nums">៛{{ formatKHR(completedInvoice?.totalKHR ?? cartTotalKHR) }}</span>
         </div>
         <div class="text-[11px] text-stone-600 mt-1">
           Payment: {{ completedInvoice?.paymentMethod || (paymentMethod === 'cash' ? 'Cash' : 'Scan') }}

@@ -1,0 +1,101 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+import { SaleLine } from './sale-line.entity';
+
+@Entity('sales')
+export class Sale {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column({ name: 'reference_no', unique: true })
+  referenceNo: string;
+
+  @Column({ name: 'idempotency_key', type: 'varchar', nullable: true, unique: true })
+  idempotencyKey: string | null;
+
+  @Column({ name: 'order_type', default: 'direct' })
+  orderType: string; // 'direct' | 'tailoring'
+
+  @Column({ name: 'pickup_date', type: 'varchar', nullable: true })
+  pickupDate: string | null;
+
+  @Column({ name: 'tailoring_note', type: 'text', nullable: true })
+  tailoringNote: string | null;
+
+  @Column({ type: 'decimal', precision: 12, scale: 4 })
+  subtotal: string;
+
+  @Column({ name: 'item_discounts', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  itemDiscounts: string;
+
+  @Column({ name: 'global_discount', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  globalDiscount: string;
+
+  @Column({ name: 'global_discount_type', default: 'percent' })
+  globalDiscountType: string;
+
+  @Column({ type: 'decimal', precision: 12, scale: 4 })
+  total: string;
+
+  @Column({ name: 'exchange_rate', type: 'decimal', precision: 12, scale: 4, default: '4050.0000' })
+  exchangeRate: string;
+
+  @Column({ name: 'total_khr', type: 'bigint', default: '0' })
+  totalKHR: string;
+
+  @Column({ name: 'cash_tendered_usd', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  cashTenderedUsd: string;
+
+  @Column({ name: 'cash_tendered_khr', type: 'decimal', precision: 14, scale: 2, default: '0.00' })
+  cashTenderedKhr: string;
+
+  @Column({ name: 'change_usd', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  changeUsd: string;
+
+  @Column({ name: 'change_khr', type: 'decimal', precision: 14, scale: 2, default: '0.00' })
+  changeKhr: string;
+
+  @Column({ name: 'amount_paid', type: 'decimal', precision: 12, scale: 4 })
+  amountPaid: string;
+
+  @Column({ name: 'returned_total', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  returnedTotal: string;
+
+  @Column({ name: 'sale_status', default: 'completed' })
+  saleStatus: string;
+
+  @Column({ name: 'fulfillment_status', default: 'completed' })
+  fulfillmentStatus: string;
+
+  @Column({ name: 'payment_status', default: 'paid' })
+  paymentStatus: string;
+
+  @Column({ name: 'payment_method', default: 'cash' })
+  paymentMethod: string;
+
+  @Column({ name: 'khqr_confirmed', default: false })
+  khqrConfirmed: boolean;
+
+  @Column({ name: 'customer_name', default: 'Walk-in Customer' })
+  customerName: string;
+
+  @Column({ name: 'customer_phone', default: '' })
+  customerPhone: string;
+
+  @Column({ name: 'cashier_id', type: 'int', nullable: true })
+  cashierId: number | null;
+
+  @Column({ name: 'cashier_name', default: 'Staff' })
+  cashierName: string;
+
+  @OneToMany(() => SaleLine, (line) => line.sale, { cascade: true, eager: true })
+  items: SaleLine[];
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt: Date;
+}

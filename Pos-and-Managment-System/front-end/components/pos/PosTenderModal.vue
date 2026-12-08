@@ -63,7 +63,7 @@
                   <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
                   </svg>
-                  <span>KHQR / Scan (Paid)</span>
+                  <span>KHQR / Scan</span>
                 </button>
 
                 <button 
@@ -146,8 +146,12 @@
                 <span>Fast Scan Mode Active</span>
               </div>
               <p class="text-[11px] text-emerald-700 dark:text-emerald-400">
-                Customer pays via digital QR scan. Ready to print A5 receipt instantly without waiting for cash input.
+                Check that the payment arrived in your banking app before recording it.
               </p>
+              <label class="flex items-center gap-2 pt-1">
+                <input v-model="khqrConfirmed" type="checkbox" :disabled="isProcessing" />
+                I received the KHQR payment
+              </label>
             </div>
           </div>
 
@@ -156,8 +160,8 @@
             <button 
               id="confirmPrintBtn"
               type="button"
-              @click="$emit('checkout', true)"
-              :disabled="isProcessing"
+              @click="submit(true)"
+              :disabled="isProcessing || !canSubmit"
               class="w-full py-3.5 px-6 rounded-2xl bg-[#7A1A24] hover:bg-[#94222E] text-white font-bold text-sm shadow-md hover:shadow-xl transition-all btn-press flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -170,8 +174,8 @@
               <button 
                 id="quickCompleteBtn"
                 type="button"
-                @click="$emit('checkout', false)"
-                :disabled="isProcessing"
+                @click="submit(false)"
+                :disabled="isProcessing || !canSubmit"
                 class="flex-1 py-2.5 px-4 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 font-bold text-xs transition btn-press cursor-pointer text-center disabled:opacity-50"
               >
                 Quick Complete (No Print)
@@ -328,7 +332,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import Decimal from 'decimal.js'
 import { useStoreBranding } from '~/composables/useStoreBranding'
 
 const props = withDefaults(defineProps<{
@@ -352,7 +357,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  (e: 'checkout', shouldPrint: boolean): void
+  (e: 'checkout', shouldPrint: boolean, tender: { payment_method: 'cash' | 'khqr'; cash_tendered_usd?: number; khqr_confirmed?: boolean }): void
 }>()
 
 const { storeConfig, storeNameEn, storeNameKm, storeAddress, storePhone, storeLogo } = useStoreBranding()
@@ -360,6 +365,29 @@ const { storeConfig, storeNameEn, storeNameKm, storeAddress, storePhone, storeLo
 const activePrintFormat = ref<'a5' | '80mm'>('a5')
 const paymentMethod = ref<'scan' | 'cash'>('scan')
 const cashReceivedUSD = ref<number | null>(null)
+const khqrConfirmed = ref(false)
+const canSubmit = computed(() => paymentMethod.value === 'cash'
+  ? Number.isFinite(Number(cashReceivedUSD.value)) && Number(cashReceivedUSD.value) >= props.cartTotal
+  : khqrConfirmed.value)
+
+function submit(shouldPrint: boolean) {
+  if (props.isProcessing || !canSubmit.value) return
+  if (paymentMethod.value === 'cash') {
+    emit('checkout', shouldPrint, { payment_method: 'cash', cash_tendered_usd: Number(cashReceivedUSD.value) })
+  } else {
+    emit('checkout', shouldPrint, { payment_method: 'khqr', khqr_confirmed: true })
+  }
+}
+
+defineExpose({ submit })
+
+watch(() => props.modelValue, (open) => {
+  if (open) {
+    paymentMethod.value = 'scan'
+    cashReceivedUSD.value = null
+    khqrConfirmed.value = false
+  }
+})
 
 const previewInvoiceData = computed(() => {
   return {
@@ -388,20 +416,20 @@ const previewInvoiceData = computed(() => {
 })
 
 const setExactCash = () => {
-  cashReceivedUSD.value = Math.ceil(props.cartTotal)
+  cashReceivedUSD.value = props.cartTotal
 }
 
 const addCashUSD = (amount: number) => {
-  cashReceivedUSD.value = (cashReceivedUSD.value || 0) + amount
+  cashReceivedUSD.value = new Decimal(cashReceivedUSD.value || 0).plus(amount).toNumber()
 }
 
 const changeDueUSD = computed(() => {
   if (paymentMethod.value !== 'cash' || !cashReceivedUSD.value) return 0
-  return Math.max(0, cashReceivedUSD.value - props.cartTotal)
+  return Decimal.max(0, new Decimal(cashReceivedUSD.value).minus(props.cartTotal)).toDecimalPlaces(2).toNumber()
 })
 
 const changeDueKHR = computed(() => {
-  return Math.round(changeDueUSD.value * props.exchangeRate)
+  return new Decimal(changeDueUSD.value).times(props.exchangeRate).toDecimalPlaces(0).toNumber()
 })
 
 const formatKHR = (val: number) => {
@@ -409,6 +437,6 @@ const formatKHR = (val: number) => {
 }
 
 const close = () => {
-  emit('update:modelValue', false)
+  if (!props.isProcessing) emit('update:modelValue', false)
 }
 </script>

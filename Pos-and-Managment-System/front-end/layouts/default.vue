@@ -305,7 +305,7 @@
                     </div>
                     <div class="min-w-0">
                       <h4 class="text-xs font-bold text-stone-900 dark:text-white truncate">Admin User</h4>
-                      <p class="text-[10px] text-stone-400 truncate">admin@pidankhmersilk.com</p>
+                      <p class="text-[10px] text-stone-400 truncate">{{ currentUser?.email }}</p>
                     </div>
                   </div>
                   <div class="mt-2 flex items-center justify-between">
@@ -375,7 +375,13 @@
 
       <!-- PAGE CONTENT AREA -->
       <div ref="contentArea" class="flex-grow overflow-auto relative print:overflow-visible">
-        <slot />
+        <div v-if="workspaceError" role="alert" class="m-6 p-4 rounded-xl bg-white dark:bg-stone-900">
+          <p>{{ workspaceError }}</p>
+          <button type="button" class="mt-2 underline" @click="loadWorkspace">Retry</button>
+        </div>
+        <div v-else-if="!workspaceReady || loadingStaff" role="status" class="p-6">Loading store data?</div>
+        <div v-else-if="accessDenied" role="alert" class="p-6">Your staff role cannot open this page.</div>
+        <slot v-else />
       </div>
     </main>
   </div>
@@ -386,6 +392,49 @@ import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 
 const route = useRoute()
 const router = useRouter()
+const { fetchMe, refreshCatalog, refreshSales, refreshAdjustments, refreshUsers, logout, currentUser } = usePosState()
+const workspaceReady = ref(false)
+const workspaceError = ref('')
+const loadingStaff = ref(false)
+const isAdminPage = (path: string) => /^\/(users|groups|activity-logs)(\/|$)/.test(path)
+const accessDenied = computed(() =>
+  (isAdminPage(route.path) && currentUser.value?.role !== 'ADMIN')
+  || (route.path === '/pos' && currentUser.value?.role === 'AUDITOR')
+  || (route.path === '/adjustments/add' && currentUser.value?.role === 'CASHIER')
+)
+
+async function loadWorkspace() {
+  workspaceError.value = ''
+  try {
+    const user = await fetchMe()
+    if (!user) {
+      await router.replace('/auth/login')
+      return
+    }
+    await Promise.all([refreshCatalog(), refreshSales(), refreshAdjustments()])
+    if (user.role === 'ADMIN' && /^\/(users|groups)(\/|$)/.test(route.path)) await refreshUsers()
+    workspaceReady.value = true
+  } catch (error) {
+    workspaceError.value = (error as Error)?.message || 'Could not load store data.'
+  }
+}
+
+onMounted(loadWorkspace)
+watch(() => route.path, async path => {
+  if (!workspaceReady.value) return
+  if (/^\/(users|groups)(\/|$)/.test(path)) {
+    if (currentUser.value?.role === 'ADMIN') {
+      loadingStaff.value = true
+      try {
+        await refreshUsers()
+      } catch (error) {
+        workspaceError.value = (error as Error)?.message || 'Could not load staff data.'
+      } finally {
+        loadingStaff.value = false
+      }
+    }
+  }
+})
 const isPosPage = computed(() => route.path === '/pos')
 const contentArea = ref<HTMLElement | null>(null)
 
@@ -465,9 +514,14 @@ const selectLanguage = async (code: 'en' | 'km' | 'zh') => {
   isLangOpen.value = false
 }
 
-const handleLogout = () => {
+const handleLogout = async () => {
   isProfileOpen.value = false
-  router.push('/auth/login')
+  try {
+    await logout()
+    await router.replace('/auth/login')
+  } catch {
+    await useUiAlert().showAlert('Try signing out again.', 'Sign Out Failed', 'error')
+  }
 }
 
 // Global click outside listener

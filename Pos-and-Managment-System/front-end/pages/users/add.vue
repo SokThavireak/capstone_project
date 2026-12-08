@@ -21,7 +21,7 @@
       </div>
     </div>
 
-    <FormsUserForm @submit="handleCreate" />
+    <FormsUserForm :saving="saving" @submit="handleCreate" />
   </div>
 </template>
 
@@ -33,19 +33,18 @@ const router = useRouter()
 const { addUser } = usePosState()
 const { showAlert } = useUiAlert()
 
-const handleCreate = (data) => {
-  const newUser = {
-    id: Date.now(),
-    name: data.name,
-    username: data.username,
-    group_id: data.group_id,
-    email: data.email,
-    phone: data.phone,
-    status_id: data.status_id
+const saving = ref(false)
+const handleCreate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await addUser(data)
+    await router.push('/users')
+    await showAlert('Staff account created.', 'Saved', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Could Not Create Staff Account', 'error')
+  } finally {
+    saving.value = false
   }
-
-  addUser(newUser)
-  showAlert(`User "${newUser.name}" added successfully!`, "Success", "success")
-  router.push('/users')
 }
 </script>

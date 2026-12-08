@@ -45,7 +45,7 @@
           {{ $t('actions.cancel') }}
         </NuxtLink>
         <button 
-          type="submit" 
+          type="submit" :disabled="saving"
           class="bg-[#8B263E] hover:bg-[#721F32] text-white px-6 py-2.5 rounded-xl font-medium text-xs md:text-sm shadow-sm transition cursor-pointer"
         >
           {{ isEdit ? $t('actions.save_changes') : $t('actions.save') }}
@@ -68,6 +68,7 @@ interface GroupFormData {
 const props = withDefaults(defineProps<{
   initialData?: Partial<GroupFormData>
   isEdit?: boolean
+  saving?: boolean
 }>(), {
   initialData: () => ({ name: '', description: '', status: 1 }),
   isEdit: false

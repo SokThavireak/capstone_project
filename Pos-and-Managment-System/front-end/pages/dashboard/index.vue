@@ -88,17 +88,17 @@
         </div>
 
         <p class="text-xs font-semibold text-stone-500 dark:text-stone-400 capitalize tracking-wide mb-1.5">
-          Store Revenue
+          Net Sales
         </p>
         <p class="text-2xl md:text-3xl font-black text-stone-900 dark:text-white tracking-tight mb-3 tabular-nums font-mono">
-          ${{ todaySalesTotal.toFixed(2) }}
+          ${{ netSalesTotal.toFixed(2) }}
         </p>
 
         <div class="flex items-center gap-1.5 text-xs font-bold text-[#7A1A24] dark:text-[#E6C98A]">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
           </svg>
-          <span>Live POS Volume</span>
+          <span>After refunds</span>
         </div>
       </NuxtLink>
 
@@ -122,7 +122,7 @@
 
         <div class="flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-300">
           <span class="text-[#C5A059] font-mono font-bold tabular-nums">{{ realMarginPercentage }}%</span>
-          <span>True Margin (Rev - Cost)</span>
+          <span>Gross margin</span>
         </div>
       </NuxtLink>
 
@@ -310,7 +310,7 @@
           <div class="p-3.5 rounded-2xl bg-stone-50 dark:bg-stone-900/60 border border-stone-200/60 dark:border-stone-800 space-y-2">
             <div class="flex justify-between text-xs font-bold">
               <span class="text-stone-600 dark:text-stone-400">Optimal Stock Ratio</span>
-              <span class="font-mono text-[#7A1A24] dark:text-[#E6C98A]">{{ totalProductsCount - lowStockProducts.length }} / {{ totalProductsCount }} SKUs</span>
+              <span class="font-mono text-[#7A1A24] dark:text-[#E6C98A]">{{ stockProducts.length - lowStockProducts.length }} / {{ stockProducts.length }} SKUs</span>
             </div>
             <div class="w-full bg-stone-200 dark:bg-stone-800 h-2 rounded-full overflow-hidden flex">
               <div 
@@ -355,7 +355,7 @@
             <p class="text-[10px] font-semibold text-stone-400 uppercase">Catalog</p>
           </div>
           <div>
-            <p class="text-base font-black text-emerald-500 font-mono tabular-nums">{{ totalProductsCount - lowStockProducts.length }}</p>
+            <p class="text-base font-black text-emerald-500 font-mono tabular-nums">{{ stockProducts.length - lowStockProducts.length }}</p>
             <p class="text-[10px] font-semibold text-stone-400 uppercase">Optimal</p>
           </div>
           <div>
@@ -380,14 +380,9 @@
         <div class="flex justify-between items-center mb-6">
           <div>
             <h3 class="text-lg md:text-xl font-bold text-stone-900 dark:text-white tracking-tight">
-              Weekly Sales Trajectory
+              Net Sales, Last 7 Days
             </h3>
-            <p class="text-xs text-stone-400 mt-0.5">Live store transactions vs. previous period comparison</p>
           </div>
-
-          <span class="px-3 py-1 rounded-full bg-[#7A1A24]/10 dark:bg-[#7A1A24]/30 text-[#7A1A24] dark:text-[#E6C98A] text-xs font-bold border border-[#7A1A24]/20 font-mono">
-            Active Feed
-          </span>
         </div>
 
         <div class="grow relative h-72 w-full">
@@ -461,6 +456,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import Decimal from 'decimal.js'
 import { usePosState } from '~/composables/usePosState'
 import {
   Chart as ChartJS,
@@ -523,51 +519,64 @@ onUnmounted(() => {
 
 const { products, sales } = usePosState()
 
-// Real dynamic calculations from store state
-const todaySalesTotal = computed(() => {
-  return sales.value.reduce((sum, s) => sum + (Number(s.grand_total ?? s.total) || 0), 0)
-})
+const businessDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Phnom_Penh' })
+const today = businessDate.format(new Date())
+const priorDay = (days) => {
+  const date = new Date(`${today}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - days)
+  return date.toISOString().slice(0, 10)
+}
+const saleDay = (sale) => sale.createdAt ? businessDate.format(new Date(sale.createdAt)) : sale.date
+const periodStart = computed(() => ({
+  today,
+  '7days': priorDay(6),
+  '30days': priorDay(29),
+  year: `${today.slice(0, 4)}-01-01`
+})[selectedPeriod.value])
+const periodSales = computed(() =>
+  sales.value.filter(sale => saleDay(sale) >= periodStart.value && saleDay(sale) <= today)
+)
+const netRevenue = (sale) => new Decimal(sale.total).minus(sale.returned_total ?? 0)
+const netSalesTotal = computed(() =>
+  periodSales.value.reduce((sum, sale) => sum.plus(netRevenue(sale)), new Decimal(0))
+)
+const totalCostOfSales = computed(() => periodSales.value.reduce((total, sale) =>
+  sale.items.reduce((cost, item) => cost.plus(
+    new Decimal(item.cost ?? 0).times(new Decimal(item.quantity).minus(item.returned_quantity ?? 0))
+  ), total), new Decimal(0))
+)
+const realProfit = computed(() => netSalesTotal.value.minus(totalCostOfSales.value))
+const realMarginPercentage = computed(() =>
+  netSalesTotal.value.gt(0) ? realProfit.value.div(netSalesTotal.value).times(100).toDecimalPlaces(0).toNumber() : 0
+)
 
-// Real Gross Profit & Margin calculations
-const totalCostOfSales = computed(() => {
-  return sales.value.reduce((totalCost, sale) => {
-    const saleCost = (sale.items || []).reduce((itemCostSum, item) => {
-      const product = products.value.find(p => p.id === item.id || p.code === item.code)
-      const unitCost = product?.cost ?? (item.price * 0.6)
-      return itemCostSum + (unitCost * (item.quantity || 1))
-    }, 0)
-    return totalCost + saleCost
-  }, 0)
-})
-
-const realProfit = computed(() => {
-  return Math.max(0, todaySalesTotal.value - totalCostOfSales.value)
-})
-
-const realMarginPercentage = computed(() => {
-  if (todaySalesTotal.value <= 0) return 0
-  return Math.round((realProfit.value / todaySalesTotal.value) * 100)
-})
-
-const totalInvoicesCount = computed(() => sales.value.length)
+const totalInvoicesCount = computed(() => periodSales.value.length)
 const totalProductsCount = computed(() => products.value.length)
-const lowStockProducts = computed(() => products.value.filter(p => Number(p.stock) <= Number(p.alert_quantity || 5)))
-
-// Real recent sales (sorted newest first, top 5)
-const recentSales = computed(() => {
-  return [...sales.value].slice(-5).reverse()
+const stockProducts = computed(() => products.value.filter(product => !product.is_service))
+const lowStockProducts = computed(() => stockProducts.value.filter(product =>
+  new Decimal(product.stock).lte(product.alert_quantity ?? 0)
+))
+const recentSales = computed(() => sales.value.slice(0, 5))
+const week = Array.from({ length: 7 }, (_, index) => priorDay(6 - index))
+const weeklyRevenue = computed(() => {
+  const totals = new Map(week.map(day => [day, new Decimal(0)]))
+  for (const sale of sales.value) {
+    const day = saleDay(sale)
+    if (totals.has(day)) totals.set(day, totals.get(day).plus(netRevenue(sale)))
+  }
+  return week.map(day => totals.get(day).toNumber())
 })
 
 // Dynamic Stock Health Percentage
 const stockHealthPercent = computed(() => {
-  if (totalProductsCount.value === 0) return 100
-  const optimalCount = totalProductsCount.value - lowStockProducts.value.length
-  return Math.round((optimalCount / totalProductsCount.value) * 100)
+  if (!stockProducts.value.length) return 0
+  const optimalCount = stockProducts.value.length - lowStockProducts.value.length
+  return Math.round((optimalCount / stockProducts.value.length) * 100)
 })
 
 // Chart.js Configuration with Theme Red & Gold
 const chartData = computed(() => ({
-  labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  labels: week.map(day => day.slice(5)),
   datasets: [
     {
       label: 'Store Sales ($)',
@@ -589,7 +598,7 @@ const chartData = computed(() => ({
       pointHoverRadius: 6,
       fill: true,
       tension: 0.4,
-      data: [650, 920, 800, 1150, 1420, 1850, Math.max(1200, todaySalesTotal.value)]
+      data: weeklyRevenue.value
     }
   ]
 }))

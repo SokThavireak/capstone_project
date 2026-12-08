@@ -402,6 +402,8 @@ const closeSidebar = () => {
   emit('update:isOpen', false)
 }
 
+const { logout: endSession } = usePosState()
+
 const logout = async () => {
   const { showConfirm } = useUiAlert()
   const result = await showConfirm(
@@ -409,7 +411,12 @@ const logout = async () => {
     'Logout'
   )
   if (result?.isConfirmed) {
-    await navigateTo('/auth/login')
+    try {
+      await endSession()
+      await navigateTo('/auth/login')
+    } catch {
+      await useUiAlert().showAlert('Try signing out again.', 'Sign Out Failed', 'error')
+    }
   }
 }
 </script>

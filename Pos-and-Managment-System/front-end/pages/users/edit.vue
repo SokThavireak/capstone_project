@@ -34,7 +34,8 @@
       <FormsUserForm 
         :initial-data="initialData" 
         :is-edit="true" 
-        @submit="handleUpdate" 
+        :saving="saving"
+        @submit="handleUpdate"
       />
     </div>
   </div>
@@ -82,13 +83,18 @@ onMounted(() => {
   }
 })
 
-const handleUpdate = (data) => {
-  const success = updateUser(userId.value, data)
-  if (success) {
-    showAlert(`User "${data.name}" updated successfully!`, "Updated", "success")
-    router.push('/users')
-  } else {
-    showAlert("Could not update user. The record may no longer exist.", "Error", "error")
+const saving = ref(false)
+const handleUpdate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await updateUser(userId.value, data)
+    await router.push('/users')
+    await showAlert('Staff account updated.', 'Saved', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Could Not Update Staff Account', 'error')
+  } finally {
+    saving.value = false
   }
 }
 </script>

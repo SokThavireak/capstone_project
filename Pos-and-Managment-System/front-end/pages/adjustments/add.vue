@@ -32,29 +32,6 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>
             <label class="block text-xs md:text-sm font-medium mb-1.5 text-stone-700 dark:text-stone-300">
-              {{ $t('form.reference_number') }}
-            </label>
-            <input 
-              :value="refNo" 
-              type="text" 
-              class="w-full px-4 py-2.5 bg-stone-100/70 dark:bg-stone-950/70 border border-stone-200 dark:border-stone-800 rounded-xl font-mono text-xs text-stone-600 dark:text-stone-400" 
-              readonly 
-            />
-            <p class="text-[11px] text-stone-400 mt-1">Auto-generated audit reference</p>
-          </div>
-          <div>
-            <label class="block text-xs md:text-sm font-medium mb-1.5 text-stone-700 dark:text-stone-300">
-              {{ $t('form.date') }} <span class="text-rose-500">*</span>
-            </label>
-            <input 
-              v-model="form.date" 
-              type="date" 
-              class="w-full px-4 py-2.5 bg-stone-50/50 dark:bg-stone-950/50 border border-stone-200 dark:border-stone-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] text-stone-900 dark:text-stone-100 text-xs transition" 
-              required 
-            />
-          </div>
-          <div>
-            <label class="block text-xs md:text-sm font-medium mb-1.5 text-stone-700 dark:text-stone-300">
               {{ $t('form.select_product') }} <span class="text-rose-500">*</span>
             </label>
             <AppSelect 
@@ -82,7 +59,7 @@
               v-model.number="form.quantity" 
               type="number" 
               step="any" 
-              min="0.01" 
+              min="0.0001"
               class="w-full px-4 py-2.5 bg-stone-50/50 dark:bg-stone-950/50 border border-stone-200 dark:border-stone-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] text-stone-900 dark:text-stone-100 font-mono tabular-nums text-xs transition" 
               placeholder="e.g. 2.5" 
               required 
@@ -90,16 +67,6 @@
             <p v-if="selectedProduct" class="text-[11px] text-stone-400 mt-1">
               Unit: {{ selectedProduct.unit }}. Current stock is {{ selectedProduct.stock }} {{ selectedProduct.unit }}.
             </p>
-          </div>
-          <div>
-            <label class="block text-xs md:text-sm font-medium mb-1.5 text-stone-700 dark:text-stone-300">
-              {{ $t('form.audited_by') }}
-            </label>
-            <input 
-              v-model="form.created_by" 
-              type="text" 
-              class="w-full px-4 py-2.5 bg-stone-50/50 dark:bg-stone-950/50 border border-stone-200 dark:border-stone-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] text-stone-900 dark:text-stone-100 text-xs transition" 
-            />
           </div>
           <div class="md:col-span-2">
             <label class="block text-xs md:text-sm font-medium mb-1.5 text-stone-700 dark:text-stone-300">
@@ -122,7 +89,7 @@
             {{ $t('actions.cancel') }}
           </NuxtLink>
           <button 
-            type="submit" 
+            type="submit" :disabled="saving"
             class="bg-[#8B263E] hover:bg-[#721F32] text-white px-6 py-2.5 rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
           >
             {{ $t('actions.save') }}
@@ -140,14 +107,14 @@ import { useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
 const router = useRouter()
-const { products, addAdjustment } = usePosState()
+const { products, addAdjustment, refreshCatalog } = usePosState()
 const { showAlert } = useUiAlert()
 
-const refNo = ref(`ADJ-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`)
+const saving = ref(false)
 
 const productOptions = computed(() => [
   { value: '', label: '-- Choose Fabric / Item --' },
-  ...products.value.map(p => ({
+  ...products.value.filter(product => !product.is_service).map(p => ({
     value: p.id,
     label: `${p.name} (${p.code}) - Stock: ${p.stock} ${p.unit}`
   }))
@@ -160,40 +127,34 @@ const typeOptions = [
 ]
 
 const form = ref({
-  date: new Date().toISOString().split('T')[0],
   product_id: '',
   type: 'damage',
   quantity: 1,
-  note: '',
-  created_by: 'Admin User'
+  note: ''
 })
 
 const selectedProduct = computed(() => {
   return products.value.find(p => p.id === Number(form.value.product_id))
 })
 
-const submitForm = () => {
-  if (!form.value.product_id || !form.value.quantity) return
+const submitForm = async () => {
+  if (saving.value || !selectedProduct.value || Number(form.value.quantity) < 0.0001) return
 
-  const prod = selectedProduct.value
-  if (!prod) return
-
-  const adjustment = {
-    id: Date.now(),
-    reference_no: refNo.value,
-    date: form.value.date,
-    product_id: prod.id,
-    product_name: prod.name,
-    product_code: prod.code,
-    type: form.value.type,
-    quantity: Number(form.value.quantity),
-    unit: prod.unit,
-    note: form.value.note.trim(),
-    created_by: form.value.created_by.trim()
+  saving.value = true
+  try {
+    const saved = await addAdjustment({
+      product_id: selectedProduct.value.id,
+      type: form.value.type,
+      quantity: Number(form.value.quantity),
+      note: form.value.note.trim()
+    })
+    void refreshCatalog().catch(() => {})
+    await router.push('/adjustments')
+    await showAlert(`Adjustment ${saved.reference_no} recorded.`, 'Adjustment Saved', 'success')
+  } catch (error) {
+    await showAlert(error?.message || 'Try again.', 'Adjustment Failed', 'error')
+  } finally {
+    saving.value = false
   }
-
-  addAdjustment(adjustment)
-  showAlert(`Adjustment ${adjustment.reference_no} saved. Stock updated!`, "Adjustment Saved", "success")
-  router.push('/adjustments')
 }
 </script>
