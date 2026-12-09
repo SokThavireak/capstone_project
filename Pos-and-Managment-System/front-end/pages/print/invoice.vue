@@ -85,7 +85,7 @@ const route = useRoute()
 const router = useRouter()
 const { fetchSale, lookupSale, storeSettings, recordInvoicePrint } = usePosState()
 
-const exchangeRate = computed(() => storeSettings.value?.exchangeRate || 4050)
+const exchangeRate = computed(() => storeSettings.value?.exchangeRate || 4100)
 
 const targetInvoice = ref<Awaited<ReturnType<typeof fetchSale>> | null>(null)
 const loading = ref(true)

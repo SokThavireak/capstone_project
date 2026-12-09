@@ -83,7 +83,7 @@ const props = withDefaults(defineProps<{
   cart: () => [],
   cartTotal: 0,
   cartTotalKHR: 0,
-  exchangeRate: 4050,
+  exchangeRate: 4100,
   paymentMethod: 'scan'
 })
 

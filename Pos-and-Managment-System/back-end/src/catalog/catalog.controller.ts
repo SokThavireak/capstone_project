@@ -130,6 +130,7 @@ export class CatalogController {
   @Get('products')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
   listProducts(
+    @CurrentUser() actor: User,
     @Query('search') search?: string,
     @Query('sku') sku?: string,
     @Query('includeInactive') includeInactive?: string,
@@ -138,6 +139,7 @@ export class CatalogController {
       search,
       sku,
       includeInactive === 'true',
+      actor.group?.code === 'CASHIER',
     );
   }
 
@@ -162,8 +164,8 @@ export class CatalogController {
 
   @Get('products/:id')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
-  getProduct(@Param('id', ParseIntPipe) id: number) {
-    return this.catalogService.getProduct(id);
+  getProduct(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: User) {
+    return this.catalogService.getProduct(id, actor.group?.code === 'CASHIER');
   }
 
   @Post('products')

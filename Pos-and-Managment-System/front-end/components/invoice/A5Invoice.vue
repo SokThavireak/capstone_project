@@ -261,7 +261,7 @@ const props = withDefaults(defineProps<{
   exchangeRate?: number
 }>(), {
   invoiceData: () => ({}),
-  exchangeRate: 4050
+  exchangeRate: 4100
 })
 
 // Brand Details from Master Configuration
@@ -315,7 +315,7 @@ const paymentMethodLabel = computed(() => {
 
 // Dynamic Exchange Rate (Sale-specific or global rate)
 const currentExchangeRate = computed(() => {
-  return Number(props.invoiceData?.exchange_rate ?? props.invoiceData?.exchangeRate) || Number(props.exchangeRate) || 4050
+  return Number(props.invoiceData?.exchange_rate ?? props.invoiceData?.exchangeRate) || Number(props.exchangeRate) || 4100
 })
 
 const formattedExchangeRate = computed(() => {

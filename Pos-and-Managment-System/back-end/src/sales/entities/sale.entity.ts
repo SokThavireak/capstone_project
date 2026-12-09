@@ -47,7 +47,7 @@ export class Sale {
   @Column({ type: 'decimal', precision: 12, scale: 4 })
   total: string;
 
-  @Column({ name: 'exchange_rate', type: 'decimal', precision: 12, scale: 4, default: '4050.0000' })
+  @Column({ name: 'exchange_rate', type: 'decimal', precision: 12, scale: 4, default: '4100.0000' })
   exchangeRate: string;
 
   @Column({ name: 'total_khr', type: 'bigint', default: '0' })

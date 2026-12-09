@@ -15,7 +15,7 @@ const defaultStoreSettings: StoreSettings = {
   footerNote: storeConfig.invoice.footerNote,
   printFormat: (storeConfig.invoice.defaultFormat.toLowerCase() as 'a5' | '80mm') || 'a5',
   cashierName: 'Staff',
-  exchangeRate: 4050
+  exchangeRate: 4100
 }
 
 export const usePosSession = () => {

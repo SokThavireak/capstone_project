@@ -257,8 +257,8 @@ const searchQuery = ref('')
 const activeCategory = ref('all')
 const activeColorFilter = ref('')
 
-// Exchange Rate
-const exchangeRate = ref(storeSettings.value.exchangeRate || 4050)
+// Exchange Rate (permanently fixed at 1 USD = 4,100 KHR)
+const exchangeRate = ref(4100)
 
 // Pinned Products Set
 const pinnedProductIds = ref(new Set([1, 2]))
@@ -482,8 +482,7 @@ const openTenderDrawer = () => {
 }
 
 const openRateModal = () => {
-  if (pendingCheckout.value) return
-  showRateModal.value = true
+  showAlert('Exchange rate is permanently fixed at 1 USD = ៛4,100.', 'Fixed Exchange Rate', 'info')
 }
 
 const saveExchangeRate = async (newRate) => {

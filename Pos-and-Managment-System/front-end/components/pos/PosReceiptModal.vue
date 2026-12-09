@@ -77,7 +77,7 @@
           </div>
           <div class="flex justify-between text-xs text-stone-500">
             <span>TOTAL (KHR):</span>
-            <span class="tabular-nums">៛{{ formatKHR(invoice?.totalKHR || ((invoice?.total || invoice?.grand_total || 0) * 4050)) }}</span>
+            <span class="tabular-nums">៛{{ formatKHR(invoice?.totalKHR || ((invoice?.total || invoice?.grand_total || 0) * 4100)) }}</span>
           </div>
           <div class="flex justify-between text-[11px] text-stone-500 pt-1">
             <span>Payment Mode:</span>

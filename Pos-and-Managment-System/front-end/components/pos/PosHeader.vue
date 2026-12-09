@@ -73,17 +73,15 @@
 
     <!-- Right Utility Actions -->
     <div class="flex items-center gap-2 md:gap-3">
-      <!-- Exchange Rate Button -->
-      <button 
-        type="button"
-        @click="$emit('openRateModal')" 
-        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-atelier-border dark:border-atelier-borderDark bg-white dark:bg-atelier-card hover:border-atelier-gold text-xs font-mono font-bold text-stone-700 dark:text-stone-300 transition shadow-2xs cursor-pointer btn-press"
-        title="Click to change exchange rate"
+      <!-- Fixed Exchange Rate Badge -->
+      <div
+        class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-atelier-border dark:border-atelier-borderDark bg-white dark:bg-atelier-card text-xs font-mono font-bold text-stone-700 dark:text-stone-300 shadow-2xs"
+        title="Fixed store exchange rate: $1.00 = ៛4,100"
       >
         <span class="text-atelier-gold font-sans">$1.00</span>
         <span class="text-stone-400">⇄</span>
         <span>៛{{ formatKHR(exchangeRate) }}</span>
-      </button>
+      </div>
 
       <!-- Invoices Archive Button -->
       <button 

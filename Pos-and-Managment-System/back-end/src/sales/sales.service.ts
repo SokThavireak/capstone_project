@@ -14,7 +14,7 @@ import { SaleReturn } from './entities/sale-return.entity';
 import { SaleReturnLine } from './entities/sale-return-line.entity';
 import { Product } from '../catalog/entities/product.entity';
 import { StockMovement } from '../adjustments/entities/stock-movement.entity';
-import { StoreSetting } from '../settings/entities/store-setting.entity';
+import { FIXED_EXCHANGE_RATE } from '../settings/settings.controller';
 import { User } from '../users/entities/user.entity';
 import { AuditService } from '../audit/audit.service';
 import { businessDateRange } from '../common/business-date-range';
@@ -100,15 +100,10 @@ export class SalesService {
         }
       }
 
-      const settingRow = await manager.findOne(StoreSetting, {
-        where: { key: 'exchange_rate' },
-      });
-      const exchangeRate = new Decimal(
-        settingRow?.value || process.env.DEFAULT_EXCHANGE_RATE || 4050,
-      );
+      const exchangeRate = new Decimal(FIXED_EXCHANGE_RATE);
       if (dto.exchange_rate !== undefined && !new Decimal(dto.exchange_rate).eq(exchangeRate)) {
         throw new ConflictException(
-          `Store exchange rate is ${exchangeRate.toFixed(0)} KHR/USD. Please refresh and confirm the updated rate before payment.`,
+          `Exchange rate is permanently fixed at ${FIXED_EXCHANGE_RATE} KHR/USD.`,
         );
       }
 
@@ -239,17 +234,18 @@ export class SalesService {
         if (grandTotal.gt(0) && tenderedUsd.isZero() && tenderedKhr.isZero()) {
           throw new BadRequestException('Cash tender is required for cash payment');
         }
-        const totalTenderedUsd = tenderedUsd.plus(tenderedKhr.div(exchangeRate));
-        if (totalTenderedUsd.plus('0.0001').lessThan(grandTotal)) {
+        const totalTenderedKhr = tenderedUsd.times(exchangeRate).plus(tenderedKhr);
+        if (totalTenderedKhr.lessThan(totalKHR)) {
           throw new BadRequestException(
-            `Insufficient cash tender: total is $${grandTotal.toFixed(2)}, tendered $${totalTenderedUsd.toFixed(2)}`,
+            `Insufficient cash tender: total is $${grandTotal.toFixed(2)} (៛${totalKHR.toFixed(0)}), tendered ៛${totalTenderedKhr.toFixed(0)}`,
           );
         }
-        changeUsd = Decimal.max(0, totalTenderedUsd.minus(grandTotal)).toDecimalPlaces(
+        const excessKhr = Decimal.max(0, totalTenderedKhr.minus(totalKHR));
+        changeUsd = excessKhr.div(exchangeRate).toDecimalPlaces(
           2,
           Decimal.ROUND_HALF_UP,
         );
-        changeKhr = changeUsd.times(exchangeRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        changeKhr = excessKhr.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       }
 
       const [{ next_val }] = await manager.query(
@@ -358,7 +354,7 @@ export class SalesService {
       return persistedSale;
     });
 
-    return this.mapSale(savedSale);
+    return this.mapSale(savedSale, actor);
   }
 
   async listSales(params: {
@@ -366,7 +362,7 @@ export class SalesService {
     status?: string;
     from?: string;
     to?: string;
-  }) {
+  }, actor?: User) {
     const qb = this.saleRepo
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.items', 'items')
@@ -387,19 +383,19 @@ export class SalesService {
     if (range.end) qb.andWhere(`s.createdAt ${range.endOperator} :to`, { to: range.end });
 
     const sales = await qb.getMany();
-    return sales.map((s) => this.mapSale(s));
+    return sales.map((s) => this.mapSale(s, actor));
   }
 
-  async getSale(id: number) {
+  async getSale(id: number, actor?: User) {
     const sale = await this.saleRepo.findOne({
       where: { id },
       relations: ['items'],
     });
     if (!sale) throw new NotFoundException('Invoice not found');
-    return this.mapSale(sale);
+    return this.mapSale(sale, actor);
   }
 
-  async lookupSale(ref: string) {
+  async lookupSale(ref: string, actor?: User) {
     const trimmed = ref.trim();
     const isNumeric = /^\d+$/.test(trimmed);
     const sale = await this.saleRepo.findOne({
@@ -411,7 +407,7 @@ export class SalesService {
     if (!sale) {
       throw new NotFoundException(`Invoice ${trimmed} not found`);
     }
-    return this.mapSale(sale);
+    return this.mapSale(sale, actor);
   }
 
   async updateFulfillment(
@@ -476,7 +472,10 @@ export class SalesService {
   ) {
     const idempotencyKey =
       (dto.idempotency_key || headerIdemKey || '').trim() || null;
-    if (idempotencyKey && idempotencyKey.length > 128) {
+    if (!idempotencyKey) {
+      throw new BadRequestException('Refund operation key (Idempotency-Key) is required');
+    }
+    if (idempotencyKey.length > 128) {
       throw new BadRequestException('Refund operation key cannot exceed 128 characters');
     }
     const sortedItems = [...dto.items].sort((a, b) => a.sale_line_id - b.sale_line_id);
@@ -526,7 +525,7 @@ export class SalesService {
             );
           }
           return {
-            sale: this.mapSale(sale),
+            sale: this.mapSale(sale, actor),
             return_id: existingReturn.id,
             total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
           };
@@ -668,7 +667,7 @@ export class SalesService {
       );
 
       return {
-        sale: this.mapSale(sale),
+        sale: this.mapSale(sale, actor),
         return_id: saleReturn.id,
         total_refund: Number(totalRefund.toFixed(2)),
       };
@@ -688,7 +687,8 @@ export class SalesService {
     return new Map(lines.map((line, index) => [line.id, refundableAmounts[index]]));
   }
 
-  private mapSale(s: Sale) {
+  private mapSale(s: Sale, actor?: User) {
+    const hideCost = actor?.group?.code === 'CASHIER';
     const total = Number(s.total);
     const returnedTotal = Number(s.returnedTotal);
     const budgets = this.refundBudgets(s);
@@ -724,16 +724,16 @@ export class SalesService {
       customer_name: s.customerName,
       customer_phone: s.customerPhone,
       created_by: s.cashierName,
-      items: (s.items || []).map((l) => ({
-        id: l.id,
-        saleLineId: l.id,
-        product_id: l.productId,
-        product_code: l.productCode,
-        name: l.name,
-        unit: l.unit,
-        cost: Number(l.cost),
-        price: Number(l.price),
-        quantity: Number(l.quantity),
+      items: (s.items || []).map((l) => {
+        const line: Record<string, any> = {
+          id: l.id,
+          saleLineId: l.id,
+          product_id: l.productId,
+          product_code: l.productCode,
+          name: l.name,
+          unit: l.unit,
+          price: Number(l.price),
+          quantity: Number(l.quantity),
         discount: Number(l.discount),
         discountType: l.discountType,
         line_discount_amount: Number(l.lineDiscountAmount),
@@ -742,10 +742,15 @@ export class SalesService {
         refundable_line_total: budgets.get(l.id)?.toNumber() ?? 0,
         returned_quantity: Number(l.returnedQuantity),
         refunded_amount: Number(l.refundedAmount),
-        colorName: l.colorName,
-        colorCode: l.colorCode,
-        is_service: l.isService ? 1 : 0,
-      })),
+          colorName: l.colorName,
+          colorCode: l.colorCode,
+          is_service: l.isService ? 1 : 0,
+        };
+        if (!hideCost) {
+          line.cost = Number(l.cost);
+        }
+        return line;
+      }),
     };
   }
 }

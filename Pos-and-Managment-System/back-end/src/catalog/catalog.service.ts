@@ -306,7 +306,7 @@ export class CatalogService {
   }
 
   // --- Products ---
-  async listProducts(search?: string, sku?: string, includeInactive = false) {
+  async listProducts(search?: string, sku?: string, includeInactive = false, hideCost = false) {
     const qb = this.productRepo
       .createQueryBuilder('p')
       .leftJoinAndSelect('p.category', 'category')
@@ -324,16 +324,16 @@ export class CatalogService {
     }
 
     const rows = await qb.getMany();
-    return rows.map((p) => this.mapProduct(p));
+    return rows.map((p) => this.mapProduct(p, hideCost));
   }
 
-  async getProduct(id: number) {
+  async getProduct(id: number, hideCost = false) {
     const p = await this.productRepo.findOne({
       where: { id },
       relations: ['category', 'color'],
     });
     if (!p) throw new NotFoundException('Product not found');
-    return this.mapProduct(p);
+    return this.mapProduct(p, hideCost);
   }
 
   async createProduct(dto: UpsertProductDto, actor: User) {
@@ -633,13 +633,12 @@ export class CatalogService {
     }
   }
 
-  private mapProduct(p: Product) {
-    return {
+  private mapProduct(p: Product, hideCost = false) {
+    const mapped: Record<string, any> = {
       id: p.id,
       code: p.code,
       name: p.name,
       price: Number(p.price),
-      cost: Number(p.cost),
       unit: p.unit,
       purchase_unit: p.purchaseUnitId,
       sale_unit: p.saleUnitId,
@@ -655,5 +654,9 @@ export class CatalogService {
       barcode_type_id: p.barcodeTypeId,
       is_active: p.isActive,
     };
+    if (!hideCost) {
+      mapped.cost = Number(p.cost);
+    }
+    return mapped;
   }
 }

@@ -40,24 +40,25 @@ export class SalesController {
   @Get()
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
   listSales(
+    @CurrentUser() actor: User,
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.salesService.listSales({ search, status, from, to });
+    return this.salesService.listSales({ search, status, from, to }, actor);
   }
 
   @Get('lookup/:ref')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
-  lookupSale(@Param('ref') ref: string) {
-    return this.salesService.lookupSale(ref);
+  lookupSale(@Param('ref') ref: string, @CurrentUser() actor: User) {
+    return this.salesService.lookupSale(ref, actor);
   }
 
   @Get(':id')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
-  getSale(@Param('id', ParseIntPipe) id: number) {
-    return this.salesService.getSale(id);
+  getSale(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: User) {
+    return this.salesService.getSale(id, actor);
   }
 
   @Patch(':id/fulfillment')
