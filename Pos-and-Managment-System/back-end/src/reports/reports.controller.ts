@@ -31,7 +31,12 @@ export class ReportsController {
     const cashierId = actor.group?.code === 'CASHIER' ? actor.id : undefined;
     const summary = await this.reportsService.getDashboard(from, to, cashierId);
     if (actor.group?.code === 'CASHIER') {
-      const { cost: _cost, margin: _margin, ...cashierSummary } = summary;
+      const {
+        cost: _cost,
+        margin: _margin,
+        margin_percentage: _marginPct,
+        ...cashierSummary
+      } = summary;
       return cashierSummary;
     }
     return summary;

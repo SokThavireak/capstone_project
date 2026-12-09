@@ -17,6 +17,7 @@ import { RefundRequest } from './entities/refund-request.entity';
 import { Product } from '../catalog/entities/product.entity';
 import { StockMovement } from '../adjustments/entities/stock-movement.entity';
 import { FIXED_EXCHANGE_RATE } from '../settings/settings.controller';
+import { FX_RATE, roundUSD, roundKHR } from '../common/currency-policy';
 import { User } from '../users/entities/user.entity';
 import { AuditService } from '../audit/audit.service';
 import { businessDateRange } from '../common/business-date-range';
@@ -236,6 +237,9 @@ export class SalesService {
       const tenderedUsd = new Decimal(dto.cash_tendered_usd ?? 0);
       const tenderedKhr = new Decimal(dto.cash_tendered_khr ?? 0);
       const changeCurrency = dto.change_currency || 'USD';
+      let settlementCurrency: 'USD' | 'KHR' = paymentMethod === 'cash' && tenderedKhr.gt(0) ? 'KHR' : 'USD';
+      let payableAmount = settlementCurrency === 'KHR' ? totalKHR : grandTotal;
+      let settlementRoundingAdjustment = new Decimal(0);
       let changeUsd = new Decimal(0);
       let changeKhr = new Decimal(0);
 
@@ -248,10 +252,15 @@ export class SalesService {
         ) {
           throw new BadRequestException('Invalid cash tender amount');
         }
+        if (!tenderedKhr.mod(100).isZero()) {
+          throw new BadRequestException('KHR cash tender must be a whole multiple of 100 riel');
+        }
         if (grandTotal.gt(0) && tenderedUsd.isZero() && tenderedKhr.isZero()) {
           throw new BadRequestException('Cash tender is required for cash payment');
         }
         if (tenderedKhr.isZero()) {
+          settlementCurrency = 'USD';
+          payableAmount = grandTotal;
           if (tenderedUsd.lessThan(grandTotal)) {
             throw new BadRequestException(
               `Insufficient cash tender: total is $${grandTotal.toFixed(2)}, tendered $${tenderedUsd.toFixed(2)}`,
@@ -260,34 +269,41 @@ export class SalesService {
           const excessUsd = Decimal.max(0, tenderedUsd.minus(grandTotal));
           if (excessUsd.gt(0)) {
             if (changeCurrency === 'USD') {
-              changeUsd = usd(excessUsd);
+              changeUsd = roundUSD(excessUsd);
               changeKhr = new Decimal(0);
+              settlementRoundingAdjustment = changeUsd.minus(excessUsd);
             } else {
               changeUsd = new Decimal(0);
-              changeKhr = khr100(excessUsd.times(exchangeRate));
+              const rawChangeKhr = excessUsd.times(FX_RATE);
+              changeKhr = roundKHR(rawChangeKhr);
+              settlementRoundingAdjustment = changeKhr.minus(rawChangeKhr);
             }
           }
         } else {
-          const payableKhr = totalKHR.gt(0) ? totalKHR : rawTotalKhr;
-          const totalTenderedKhr = tenderedUsd.times(exchangeRate).plus(tenderedKhr);
-          if (totalTenderedKhr.lessThan(payableKhr)) {
+          if (grandTotal.gt(0) && totalKHR.isZero()) {
             throw new BadRequestException(
-              `Insufficient cash tender: total is $${grandTotal.toFixed(2)} (៛${payableKhr.toFixed(0)}), tendered ៛${totalTenderedKhr.toFixed(0)}`,
+              'Positive-value invoices below 50 KHR must be settled in USD',
             );
           }
-          const excessKhr = Decimal.max(0, totalTenderedKhr.minus(payableKhr));
+          settlementCurrency = 'KHR';
+          payableAmount = totalKHR;
+          const totalTenderedKhr = tenderedUsd.times(FX_RATE).plus(tenderedKhr);
+          if (totalTenderedKhr.lessThan(totalKHR)) {
+            throw new BadRequestException(
+              `Insufficient cash tender: total is $${grandTotal.toFixed(2)} (៛${totalKHR.toFixed(0)}), tendered ៛${totalTenderedKhr.toFixed(0)}`,
+            );
+          }
+          const excessKhr = Decimal.max(0, totalTenderedKhr.minus(totalKHR));
           if (excessKhr.gt(0)) {
             if (changeCurrency === 'USD') {
-              if (!excessKhr.mod(41).isZero()) {
-                throw new BadRequestException(
-                  `Exact change of ៛${excessKhr.toFixed(0)} cannot be represented in USD cents; select KHR change instead.`,
-                );
-              }
-              changeUsd = usd(excessKhr.div(exchangeRate));
+              const rawChangeUsd = excessKhr.div(FX_RATE);
+              changeUsd = roundUSD(rawChangeUsd);
               changeKhr = new Decimal(0);
+              settlementRoundingAdjustment = changeUsd.minus(rawChangeUsd);
             } else {
               changeUsd = new Decimal(0);
-              changeKhr = khr100(excessKhr);
+              changeKhr = roundKHR(excessKhr);
+              settlementRoundingAdjustment = changeKhr.minus(excessKhr);
             }
           }
         }
@@ -322,6 +338,9 @@ export class SalesService {
         changeUsd: changeUsd.toFixed(4),
         changeKhr: changeKhr.toFixed(2),
         changeCurrency,
+        settlementCurrency,
+        payableAmount: payableAmount.toFixed(2),
+        settlementRoundingAdjustment: settlementRoundingAdjustment.toFixed(4),
         amountPaid: grandTotal.toFixed(4),
         returnedTotal: '0.0000',
         saleStatus: 'completed',
@@ -497,7 +516,7 @@ export class SalesService {
       }, manager);
     });
 
-    return this.getSale(id);
+    return this.getSale(id, actor);
   }
 
   async recordPrintRequest(id: number, actor: User) {
@@ -670,9 +689,23 @@ export class SalesService {
         .where('rr.id = :id', { id: reqId })
         .getOne();
       if (!req) throw new NotFoundException('Refund request not found');
-      if (req.status !== 'PENDING_APPROVAL') {
+      if (req.status !== 'PENDING_APPROVAL' && req.status !== 'STALE') {
         throw new ConflictException(`Refund request is already ${req.status}`);
       }
+      const sale = await manager
+        .createQueryBuilder(Sale, 's')
+        .setLock('pessimistic_write')
+        .where('s.id = :id', { id: req.saleId })
+        .getOne();
+      if (!sale) throw new NotFoundException('Invoice not found');
+      sale.items = await manager
+        .createQueryBuilder(SaleLine, 'sl')
+        .setLock('pessimistic_write')
+        .where('sl.saleId = :saleId', { saleId: sale.id })
+        .orderBy('sl.id', 'ASC')
+        .getMany();
+      const { totalRefund } = this.computeReturnTotals(sale, req.itemsJson);
+      req.authorizedAmount = totalRefund.toFixed(4);
       req.status = 'APPROVED';
       req.approvedById = actor.id;
       req.approvedByName = actor.name;
@@ -703,7 +736,7 @@ export class SalesService {
         .where('rr.id = :id', { id: reqId })
         .getOne();
       if (!req) throw new NotFoundException('Refund request not found');
-      if (req.status !== 'PENDING_APPROVAL') {
+      if (req.status !== 'PENDING_APPROVAL' && req.status !== 'STALE') {
         throw new ConflictException(`Refund request is already ${req.status}`);
       }
       req.status = 'REJECTED';
@@ -735,7 +768,7 @@ export class SalesService {
       throw new BadRequestException('Refund execution requires an Idempotency-Key header');
     }
 
-    return this.dataSource.transaction(async (manager) => {
+    const txOutcome = await this.dataSource.transaction(async (manager) => {
       await manager.query(
         'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
         [`refund-exec:${reqId}:${idempotencyKey}`],
@@ -767,10 +800,13 @@ export class SalesService {
         });
         if (existingReturn && existingReturn.idempotencyKey === idempotencyKey) {
           return {
-            sale: this.mapSale(sale, actor),
-            return_id: existingReturn.id,
-            total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
-            refund_request: this.mapRefundRequest(req),
+            stale: false as const,
+            payload: {
+              sale: this.mapSale(sale, actor),
+              return_id: existingReturn.id,
+              total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
+              refund_request: this.mapRefundRequest(req),
+            },
           };
         }
         throw new ConflictException('Refund approval has already been consumed');
@@ -778,6 +814,17 @@ export class SalesService {
 
       if (req.status !== 'APPROVED') {
         throw new ConflictException(`Refund request must be APPROVED before execution (current: ${req.status})`);
+      }
+
+      const { totalRefund } = this.computeReturnTotals(sale, req.itemsJson);
+      if (!totalRefund.eq(new Decimal(req.authorizedAmount))) {
+        req.status = 'STALE';
+        await manager.save(RefundRequest, req);
+        return {
+          stale: true as const,
+          approvedAmount: Number(req.authorizedAmount),
+          currentAmount: totalRefund,
+        };
       }
 
       const execResult = await this.executeReturnInTx(
@@ -794,10 +841,21 @@ export class SalesService {
       await manager.save(RefundRequest, req);
 
       return {
-        ...execResult,
-        refund_request: this.mapRefundRequest(req),
+        stale: false as const,
+        payload: {
+          ...execResult,
+          refund_request: this.mapRefundRequest(req),
+        },
       };
     });
+
+    if (txOutcome.stale) {
+      throw new ConflictException(
+        `Refund approval #${reqId} is stale: approved $${txOutcome.approvedAmount.toFixed(2)}, current refundable amount is $${txOutcome.currentAmount.toFixed(2)}. Administrator reapproval is required.`,
+      );
+    }
+
+    return txOutcome.payload;
   }
 
   private mapRefundRequest(r: RefundRequest) {
@@ -1035,6 +1093,9 @@ export class SalesService {
       change_usd: Number(s.changeUsd),
       change_khr: Number(s.changeKhr),
       change_currency: s.changeCurrency || 'USD',
+      settlement_currency: s.settlementCurrency || 'USD',
+      payable_amount: s.payableAmount !== null && s.payableAmount !== undefined ? Number(s.payableAmount) : total,
+      settlement_rounding_adjustment: Number(s.settlementRoundingAdjustment || 0),
       amount_paid: Number(s.amountPaid),
       returned_total: returnedTotal,
       net_total: Number(new Decimal(total).minus(returnedTotal).toFixed(2)),

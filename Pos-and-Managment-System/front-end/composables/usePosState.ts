@@ -425,6 +425,37 @@ export const usePosState = () => {
     return res.exchange_rate
   }
 
+  const requestRefund = async (
+    saleId: number | string,
+    items: { sale_line_id: number; quantity: number }[],
+    reason?: string,
+    idempotencyKey?: string
+  ) => {
+    const headers: Record<string, string> = {}
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+    return await api.post<any>(`/sales/${saleId}/refund-requests`, { items, reason }, headers)
+  }
+
+  const fetchRefundRequests = async (saleId: number | string) => {
+    return await api.get<any[]>(`/sales/${saleId}/refund-requests`)
+  }
+
+  const approveRefundRequest = async (reqId: number | string) => {
+    return await api.post<any>(`/refund-requests/${reqId}/approve`)
+  }
+
+  const rejectRefundRequest = async (reqId: number | string, reason?: string) => {
+    return await api.post<any>(`/refund-requests/${reqId}/reject`, { reason })
+  }
+
+  const executeRefundRequest = async (reqId: number | string, idempotencyKey: string) => {
+    return await api.post<{ sale: SaleRecord; return_id: number; total_refund: number; refund_request: any }>(
+      `/refund-requests/${reqId}/execute`,
+      undefined,
+      { 'Idempotency-Key': idempotencyKey }
+    )
+  }
+
   const processSaleReturn = async (
     saleId: number | string,
     returnedItems: { sale_line_id: number; quantity: number }[],
@@ -548,6 +579,11 @@ export const usePosState = () => {
     updateFulfillment,
     fetchExchangeRate,
     updateExchangeRate,
+    requestRefund,
+    fetchRefundRequests,
+    approveRefundRequest,
+    rejectRefundRequest,
+    executeRefundRequest,
     processSaleReturn,
     addAdjustment,
     reverseAdjustment,

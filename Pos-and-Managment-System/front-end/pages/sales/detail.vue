@@ -181,6 +181,49 @@
               <span>៛{{ (sale.totalKHR ?? 0).toLocaleString() }}</span>
             </div>
           </div>
+
+          <!-- Refund Approval Requests -->
+          <div v-if="refundRequests.length > 0" class="p-5 rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/70 dark:border-stone-800/80 shadow-sm space-y-3">
+            <h4 class="text-xs font-semibold uppercase tracking-wider text-stone-500">Refund Requests</h4>
+            <div v-for="req in refundRequests" :key="req.id" class="p-3 rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200/70 dark:border-stone-700/60 space-y-2 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-mono font-bold text-stone-900 dark:text-stone-100">#{{ req.id }} · ${{ Number(req.authorized_amount || 0).toFixed(2) }}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase" :class="req.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : req.status === 'PENDING_APPROVAL' || req.status === 'STALE' ? 'bg-amber-100 text-amber-800' : req.status === 'COMPLETED' ? 'bg-sky-100 text-sky-800' : 'bg-rose-100 text-rose-800'">
+                  {{ req.status }}
+                </span>
+              </div>
+              <p class="text-stone-500">{{ req.reason || 'Customer return' }}</p>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <button
+                  v-if="isAdmin && (req.status === 'PENDING_APPROVAL' || req.status === 'STALE')"
+                  type="button"
+                  @click="handleApproveRefund(req)"
+                  :disabled="submittingReturn"
+                  class="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {{ req.status === 'STALE' ? 'Reauthorize Refund' : 'Approve Refund' }}
+                </button>
+                <button
+                  v-if="isAdmin && (req.status === 'PENDING_APPROVAL' || req.status === 'STALE')"
+                  type="button"
+                  @click="handleRejectRefund(req)"
+                  :disabled="submittingReturn"
+                  class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Reject
+                </button>
+                <button
+                  v-if="canManageSales && req.status === 'APPROVED'"
+                  type="button"
+                  @click="handleExecuteRefund(req)"
+                  :disabled="submittingReturn"
+                  class="px-3 py-1.5 rounded-xl bg-[#8B263E] hover:bg-[#721F32] text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Execute Approved Refund
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -285,27 +328,46 @@ import { useStoreBranding } from '~/composables/useStoreBranding'
 import { printA5InvoiceIsolated } from '~/utils/invoicePrint'
 
 const route = useRoute()
-const { sales, processSaleReturn, fetchSale, refreshCatalog, currentUser, recordInvoicePrint } = usePosState()
+const {
+  sales, processSaleReturn, requestRefund, fetchRefundRequests,
+  approveRefundRequest, rejectRefundRequest, executeRefundRequest,
+  fetchSale, refreshCatalog, currentUser, recordInvoicePrint
+} = usePosState()
 const { showAlert } = useUiAlert()
 const { storeNameEn, storeNameKm, storeAddress, storePhone } = useStoreBranding()
 
 const canManageSales = computed(() => ['ADMIN', 'CASHIER'].includes(currentUser.value?.role))
+const isAdmin = computed(() => currentUser.value?.role === 'ADMIN')
 const activeViewTab = ref('a5')
 const saleId = computed(() => route.query.id)
 const loadedSale = ref(null)
+const refundRequests = ref([])
 const loadError = ref('')
 const loadingSale = ref(true)
+
+const reloadRefundRequests = async (id) => {
+  if (!id || !canManageSales.value) return
+  try {
+    refundRequests.value = await fetchRefundRequests(id)
+  } catch {
+    refundRequests.value = []
+  }
+}
 
 watch(saleId, async (id, _, onCleanup) => {
   let cancelled = false
   onCleanup(() => { cancelled = true })
   loadedSale.value = null
+  refundRequests.value = []
   loadError.value = ''
   loadingSale.value = Boolean(id)
   if (!id) return
   try {
     const result = await fetchSale(id)
-    if (!cancelled) loadedSale.value = result
+    if (!cancelled) {
+      loadedSale.value = result
+      await reloadRefundRequests(result.id)
+    }
   } catch (error) {
     if (!cancelled) loadError.value = error?.message || 'Could not load invoice.'
   } finally {
@@ -375,26 +437,97 @@ const submitReturn = async () => {
 
   submittingReturn.value = true
   try {
-    const result = await processSaleReturn(
-      invoice.id,
-      returnLines(returnItemsState.value),
-      undefined,
-      returnOperationKey.value || undefined
-    )
-    if (import.meta.client) {
-      sessionStorage.removeItem(getReturnStorageKey(invoice.id))
+    if (isAdmin.value) {
+      const result = await processSaleReturn(
+        invoice.id,
+        returnLines(returnItemsState.value),
+        undefined,
+        returnOperationKey.value || undefined
+      )
+      if (import.meta.client) {
+        sessionStorage.removeItem(getReturnStorageKey(invoice.id))
+      }
+      returnOperationKey.value = ''
+      loadedSale.value = result.sale
+      showReturnModal.value = false
+      void refreshCatalog().catch(() => {})
+      await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
+    } else {
+      const createdReq = await requestRefund(
+        invoice.id,
+        returnLines(returnItemsState.value),
+        'Customer return',
+        returnOperationKey.value || undefined
+      )
+      if (import.meta.client) {
+        sessionStorage.removeItem(getReturnStorageKey(invoice.id))
+      }
+      returnOperationKey.value = ''
+      showReturnModal.value = false
+      await reloadRefundRequests(invoice.id)
+      await showAlert(`Refund request #${createdReq.id} ($${Number(createdReq.authorized_amount).toFixed(2)}) submitted for administrator approval.`, 'Refund Request Submitted', 'success')
     }
-    returnOperationKey.value = ''
-    loadedSale.value = result.sale
-    showReturnModal.value = false
-    void refreshCatalog().catch(() => {})
-    await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
   } catch (error) {
     if (error?.statusCode === 400 || error?.statusCode === 409) {
       if (import.meta.client) sessionStorage.removeItem(getReturnStorageKey(invoice.id))
       returnOperationKey.value = ''
     }
     await showAlert(error?.message || 'Try again.', 'Return Failed', 'error')
+  } finally {
+    submittingReturn.value = false
+  }
+}
+
+const handleApproveRefund = async (req) => {
+  if (!sale.value || submittingReturn.value) return
+  submittingReturn.value = true
+  try {
+    await approveRefundRequest(req.id)
+    await reloadRefundRequests(sale.value.id)
+    await showAlert(`Refund request #${req.id} approved.`, 'Approved', 'success')
+  } catch (err) {
+    await showAlert(err?.message || 'Could not approve refund request.', 'Approval Failed', 'error')
+  } finally {
+    submittingReturn.value = false
+  }
+}
+
+const handleRejectRefund = async (req) => {
+  if (!sale.value || submittingReturn.value) return
+  submittingReturn.value = true
+  try {
+    await rejectRefundRequest(req.id, 'Rejected by administrator')
+    await reloadRefundRequests(sale.value.id)
+    await showAlert(`Refund request #${req.id} rejected.`, 'Rejected', 'info')
+  } catch (err) {
+    await showAlert(err?.message || 'Could not reject refund request.', 'Rejection Failed', 'error')
+  } finally {
+    submittingReturn.value = false
+  }
+}
+
+const handleExecuteRefund = async (req) => {
+  if (!sale.value || submittingReturn.value) return
+  const execStorageKey = `pidan_exec_refund_${req.id}`
+  let execKey = import.meta.client ? sessionStorage.getItem(execStorageKey) : ''
+  if (!execKey) {
+    execKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+    if (import.meta.client) sessionStorage.setItem(execStorageKey, execKey)
+  }
+  submittingReturn.value = true
+  try {
+    const res = await executeRefundRequest(req.id, execKey)
+    if (import.meta.client) sessionStorage.removeItem(execStorageKey)
+    loadedSale.value = res.sale
+    await reloadRefundRequests(sale.value.id)
+    void refreshCatalog().catch(() => {})
+    await showAlert(`Refund of $${res.total_refund.toFixed(2)} executed.`, 'Refund Completed', 'success')
+  } catch (err) {
+    if (err?.statusCode === 409) {
+      if (import.meta.client) sessionStorage.removeItem(execStorageKey)
+      await reloadRefundRequests(sale.value.id)
+    }
+    await showAlert(err?.message || 'Could not execute refund.', 'Execution Failed', 'error')
   } finally {
     submittingReturn.value = false
   }

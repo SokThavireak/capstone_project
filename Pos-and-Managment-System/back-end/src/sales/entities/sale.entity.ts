@@ -74,6 +74,15 @@ export class Sale {
   @Column({ name: 'change_currency', type: 'varchar', length: 8, default: 'USD' })
   changeCurrency: string;
 
+  @Column({ name: 'settlement_currency', type: 'varchar', length: 8, default: 'USD' })
+  settlementCurrency: string;
+
+  @Column({ name: 'payable_amount', type: 'decimal', precision: 14, scale: 2, nullable: true })
+  payableAmount: string | null;
+
+  @Column({ name: 'settlement_rounding_adjustment', type: 'decimal', precision: 10, scale: 4, default: '0.0000' })
+  settlementRoundingAdjustment: string;
+
   @Column({ name: 'amount_paid', type: 'decimal', precision: 12, scale: 4 })
   amountPaid: string;
 

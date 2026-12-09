@@ -9,6 +9,7 @@ import {
 export type RefundRequestStatus =
   | 'PENDING_APPROVAL'
   | 'APPROVED'
+  | 'STALE'
   | 'REJECTED'
   | 'COMPLETED'
   | 'CANCELLED';

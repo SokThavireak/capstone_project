@@ -480,14 +480,24 @@ const addCashUSD = (amount: number) => {
   cashReceivedUSD.value = new Decimal(cashReceivedUSD.value || 0).plus(amount).toNumber()
 }
 
+const rawSurplusKHR = computed(() => {
+  if (paymentMethod.value !== 'cash') return new Decimal(0)
+  const usdVal = typeof cashReceivedUSD.value === 'number' && Number.isFinite(cashReceivedUSD.value) ? cashReceivedUSD.value : 0
+  const khrVal = typeof cashReceivedKHR.value === 'number' && Number.isFinite(cashReceivedKHR.value) ? cashReceivedKHR.value : 0
+  if (khrVal === 0) {
+    return Decimal.max(0, new Decimal(usdVal).minus(props.cartTotal)).times(props.exchangeRate)
+  }
+  return Decimal.max(0, totalTenderedKHR.value.minus(props.cartTotalKHR))
+})
+
 const changeDueKHR = computed(() => {
-  if (paymentMethod.value !== 'cash') return 0
-  return Decimal.max(0, totalTenderedKHR.value.minus(props.cartTotalKHR)).toDecimalPlaces(0).toNumber()
+  if (paymentMethod.value !== 'cash' || changeCurrency.value !== 'KHR') return 0
+  return rawSurplusKHR.value.div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100).toNumber()
 })
 
 const changeDueUSD = computed(() => {
   if (paymentMethod.value !== 'cash' || changeCurrency.value !== 'USD') return 0
-  return new Decimal(changeDueKHR.value).div(props.exchangeRate).toDecimalPlaces(2).toNumber()
+  return rawSurplusKHR.value.div(props.exchangeRate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
 })
 
 const formatKHR = (val: number) => {

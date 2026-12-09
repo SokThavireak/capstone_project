@@ -92,6 +92,7 @@ export class CreateSaleDto {
 
   @Type(() => Number)
   @IsNumber()
+  @HasDecimalPlaces(2)
   @Min(0)
   @IsOptional()
   cash_tendered_usd?: number;
