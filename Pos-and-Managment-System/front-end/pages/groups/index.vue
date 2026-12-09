@@ -70,7 +70,7 @@
                     <span>{{ $t('actions.edit') }}</span>
                   </NuxtLink>
                   <button 
-                    v-if="group.id !== 1" 
+                    v-if="!protectedGroupCodes.has(group.code)"
                     @click="handleDeleteGroup(group)" 
                     class="px-2.5 py-1 text-xs font-medium rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition inline-flex items-center gap-1 cursor-pointer"
                   >
@@ -94,12 +94,19 @@ import { usePosState } from '~/composables/usePosState'
 
 const { groups, deleteGroup } = usePosState()
 const { showConfirm, showAlert } = useUiAlert()
+const protectedGroupCodes = new Set(['ADMIN', 'CASHIER', 'AUDITOR'])
 
 const handleDeleteGroup = async (group) => {
   const result = await showConfirm(`Are you sure you want to delete role "${group.name}"?`, "Delete Group")
   if (result.isConfirmed) {
-    deleteGroup(group.id)
-    showAlert(`Role "${group.name}" deleted successfully!`, "Deleted", "success")
+    try {
+      await deleteGroup(group.id)
+      await showAlert(`Role "${group.name}" deleted successfully!`, "Deleted", "success")
+    } catch (error) {
+      if (error?.statusCode !== 401) {
+        await showAlert(error?.message || 'Try again.', 'Could Not Delete Role Group', 'error')
+      }
+    }
   }
 }
 </script>

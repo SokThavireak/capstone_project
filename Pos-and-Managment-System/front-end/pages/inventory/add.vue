@@ -21,46 +21,34 @@
       </div>
     </div>
 
-    <FormsProductForm @submit="handleCreate" />
+    <FormsProductForm :saving="saving" @submit="handleCreate" />
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
 const router = useRouter()
-const { categories, units, colors, addProduct } = usePosState()
+const { addProduct } = usePosState()
 const { showAlert } = useUiAlert()
 
-const handleCreate = (data) => {
-  const selectedUnit = units.value.find(u => u.id === Number(data.sale_unit))
-  const selectedCat = categories.value.find(c => c.id === Number(data.category_id))
-  const selectedClr = data.color_id ? colors.value.find(c => c.id === Number(data.color_id)) : null
+const saving = ref(false)
 
-  const newProduct = {
-    id: Date.now(),
-    name: data.name,
-    code: data.code,
-    category_id: data.category_id,
-    category: selectedCat ? selectedCat.name : 'Fabrics',
-    unit: selectedUnit ? selectedUnit.code : 'm',
-    sale_unit: data.sale_unit,
-    purchase_unit: data.purchase_unit,
-    stock: data.stock,
-    cost: data.cost,
-    price: data.price,
-    alert_quantity: data.alert_quantity,
-    barcode_type_id: data.barcode_type_id,
-    is_service: data.is_service ? 1 : 0,
-    color_id: selectedClr ? selectedClr.id : null,
-    colorName: selectedClr ? selectedClr.name : '',
-    colorCode: selectedClr ? selectedClr.code : '',
-    image: data.image || ''
+const handleCreate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await addProduct(data)
+    await router.push('/inventory')
+    await showAlert(`Product "${data.name}" created successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Create Product', 'error')
+    }
+  } finally {
+    saving.value = false
   }
-
-  addProduct(newProduct)
-  showAlert(`"${newProduct.name}" added successfully!`, "Success", "success")
-  router.push('/inventory')
 }
 </script>

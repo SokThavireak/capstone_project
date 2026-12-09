@@ -73,6 +73,10 @@
       </div>
     </div>
 
+    <p v-if="periodStatus === 'error'" role="alert" class="text-sm text-rose-600 dark:text-rose-400">
+      Dashboard totals could not be loaded.
+    </p>
+
     <!-- 4 STORE METRIC STAT CARDS -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 md:gap-6">
       
@@ -91,7 +95,7 @@
           Net Sales
         </p>
         <p class="text-2xl md:text-3xl font-black text-stone-900 dark:text-white tracking-tight mb-3 tabular-nums font-mono">
-          ${{ netSalesTotal.toFixed(2) }}
+          {{ periodReport ? formatUsd(periodReport.net_revenue) : '—' }}
         </p>
 
         <div class="flex items-center gap-1.5 text-xs font-bold text-[#7A1A24] dark:text-[#E6C98A]">
@@ -117,11 +121,13 @@
           Gross Profit
         </p>
         <p class="text-2xl md:text-3xl font-black text-stone-900 dark:text-white tracking-tight mb-3 tabular-nums font-mono">
-          ${{ realProfit.toFixed(2) }}
+          {{ periodReport ? formatUsd(periodReport.margin) : '—' }}
         </p>
 
         <div class="flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-300">
-          <span class="text-[#C5A059] font-mono font-bold tabular-nums">{{ realMarginPercentage }}%</span>
+          <span class="text-[#C5A059] font-mono font-bold tabular-nums">
+            {{ periodReport ? `${periodReport.margin_percentage}%` : '—' }}
+          </span>
           <span>Gross margin</span>
         </div>
       </NuxtLink>
@@ -387,7 +393,10 @@
 
         <div class="grow relative h-72 w-full">
           <ClientOnly>
-            <Line :data="chartData" :options="chartOptions" />
+            <Line v-if="weekStatus === 'success'" :data="chartData" :options="chartOptions" />
+            <p v-else-if="weekStatus === 'error'" role="alert" class="text-sm text-rose-600 dark:text-rose-400">
+              Weekly net sales could not be loaded.
+            </p>
           </ClientOnly>
         </div>
       </div>
@@ -457,6 +466,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import Decimal from 'decimal.js'
+import { useApi } from '~/composables/useApi'
 import { usePosState } from '~/composables/usePosState'
 import {
   Chart as ChartJS,
@@ -518,6 +528,7 @@ onUnmounted(() => {
 })
 
 const { products, sales } = usePosState()
+const api = useApi()
 
 const businessDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Phnom_Penh' })
 const today = businessDate.format(new Date())
@@ -526,45 +537,40 @@ const priorDay = (days) => {
   date.setUTCDate(date.getUTCDate() - days)
   return date.toISOString().slice(0, 10)
 }
-const saleDay = (sale) => sale.createdAt ? businessDate.format(new Date(sale.createdAt)) : sale.date
 const periodStart = computed(() => ({
   today,
   '7days': priorDay(6),
   '30days': priorDay(29),
   year: `${today.slice(0, 4)}-01-01`
 })[selectedPeriod.value])
-const periodSales = computed(() =>
-  sales.value.filter(sale => saleDay(sale) >= periodStart.value && saleDay(sale) <= today)
+const week = Array.from({ length: 7 }, (_, index) => priorDay(6 - index))
+const fetchDashboard = (from) => {
+  const query = new URLSearchParams({ from, to: today })
+  return api.get(`/reports/dashboard?${query}`)
+}
+const { data: periodData, status: periodStatus } = useLazyAsyncData(
+  'dashboard-period',
+  () => fetchDashboard(periodStart.value),
+  { server: false, watch: [periodStart] }
 )
-const netRevenue = (sale) => new Decimal(sale.total).minus(sale.returned_total ?? 0)
-const netSalesTotal = computed(() =>
-  periodSales.value.reduce((sum, sale) => sum.plus(netRevenue(sale)), new Decimal(0))
+const { data: weekReport, status: weekStatus } = useLazyAsyncData(
+  'dashboard-week',
+  () => fetchDashboard(week[0]),
+  { server: false }
 )
-const totalCostOfSales = computed(() => periodSales.value.reduce((total, sale) =>
-  sale.items.reduce((cost, item) => cost.plus(
-    new Decimal(item.cost ?? 0).times(new Decimal(item.quantity).minus(item.returned_quantity ?? 0))
-  ), total), new Decimal(0))
-)
-const realProfit = computed(() => netSalesTotal.value.minus(totalCostOfSales.value))
-const realMarginPercentage = computed(() =>
-  netSalesTotal.value.gt(0) ? realProfit.value.div(netSalesTotal.value).times(100).toDecimalPlaces(0).toNumber() : 0
-)
+const periodReport = computed(() => periodStatus.value === 'success' ? periodData.value : null)
+const formatUsd = (amount) => `$${Number(amount).toFixed(2)}`
 
-const totalInvoicesCount = computed(() => periodSales.value.length)
+const totalInvoicesCount = computed(() => periodReport.value?.sales_count ?? '—')
 const totalProductsCount = computed(() => products.value.length)
 const stockProducts = computed(() => products.value.filter(product => !product.is_service))
 const lowStockProducts = computed(() => stockProducts.value.filter(product =>
   new Decimal(product.stock).lte(product.alert_quantity ?? 0)
 ))
 const recentSales = computed(() => sales.value.slice(0, 5))
-const week = Array.from({ length: 7 }, (_, index) => priorDay(6 - index))
 const weeklyRevenue = computed(() => {
-  const totals = new Map(week.map(day => [day, new Decimal(0)]))
-  for (const sale of sales.value) {
-    const day = saleDay(sale)
-    if (totals.has(day)) totals.set(day, totals.get(day).plus(netRevenue(sale)))
-  }
-  return week.map(day => totals.get(day).toNumber())
+  const totals = new Map(weekReport.value?.daily_sales.map(day => [day.date, day.net_revenue]))
+  return week.map(day => totals.get(day) ?? 0)
 })
 
 // Dynamic Stock Health Percentage

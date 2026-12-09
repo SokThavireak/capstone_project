@@ -10,7 +10,7 @@ import { User } from '../../users/entities/user.entity';
 
 @Entity('user_sessions')
 export class UserSession {
-  @PrimaryColumn('uuid')
+  @PrimaryColumn('varchar', { length: 64 })
   id: string;
 
   @Column({ name: 'user_id' })

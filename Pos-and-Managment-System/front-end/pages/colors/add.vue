@@ -21,11 +21,12 @@
       </div>
     </div>
 
-    <FormsColorForm @submit="handleCreate" />
+    <FormsColorForm :saving="saving" @submit="handleCreate" />
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
@@ -33,15 +34,21 @@ const router = useRouter()
 const { addColor } = usePosState()
 const { showAlert } = useUiAlert()
 
-const handleCreate = (data) => {
-  const newColor = {
-    id: Date.now(),
-    name: data.name,
-    code: data.code
-  }
+const saving = ref(false)
 
-  addColor(newColor)
-  showAlert(`Color "${data.name}" created successfully!`, "Success", "success")
-  router.push('/colors')
+const handleCreate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await addColor(data)
+    await router.push('/colors')
+    await showAlert(`Color "${data.name}" created successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Create Color', 'error')
+    }
+  } finally {
+    saving.value = false
+  }
 }
 </script>

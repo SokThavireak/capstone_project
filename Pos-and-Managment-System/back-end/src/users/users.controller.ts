@@ -78,4 +78,9 @@ export class UsersController {
   ) {
     return this.usersService.updateGroup(id, dto, actor);
   }
+
+  @Delete('groups/:id')
+  deleteGroup(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: User) {
+    return this.usersService.deleteGroup(id, actor);
+  }
 }

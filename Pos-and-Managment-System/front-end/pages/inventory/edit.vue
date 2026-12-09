@@ -34,6 +34,7 @@
       <FormsProductForm 
         :initial-data="initialData" 
         :is-edit="true" 
+        :saving="saving"
         @submit="handleUpdate" 
       />
     </div>
@@ -47,7 +48,7 @@ import { usePosState } from '~/composables/usePosState'
 
 const router = useRouter()
 const route = useRoute()
-const { products, categories, units, colors, updateProduct } = usePosState()
+const { products, updateProduct } = usePosState()
 const { showAlert } = useUiAlert()
 
 const productId = computed(() => Number(route.query.id))
@@ -59,8 +60,8 @@ const initialData = ref({
   category_id: '',
   barcode_type_id: 1,
   is_service: false,
-  sale_unit: 1,
-  purchase_unit: 1,
+  sale_unit: '',
+  purchase_unit: '',
   stock: 0,
   cost: 0,
   price: 0,
@@ -83,12 +84,12 @@ onMounted(() => {
       category_id: product.category_id || '',
       barcode_type_id: product.barcode_type_id || 1,
       is_service: !!product.is_service,
-      sale_unit: product.sale_unit || 1,
-      purchase_unit: product.purchase_unit || product.sale_unit || 1,
+      sale_unit: product.sale_unit ?? '',
+      purchase_unit: product.purchase_unit ?? '',
       stock: product.stock,
       cost: product.cost || 0,
       price: product.price || 0,
-      alert_quantity: product.alert_quantity || 5,
+      alert_quantity: product.alert_quantity ?? 5,
       color_id: product.color_id || '',
       image: product.image || ''
     }
@@ -97,37 +98,21 @@ onMounted(() => {
   }
 })
 
-const handleUpdate = (data) => {
-  const selectedUnit = units.value.find(u => u.id === Number(data.sale_unit))
-  const selectedCat = categories.value.find(c => c.id === Number(data.category_id))
-  const selectedClr = data.color_id ? colors.value.find(c => c.id === Number(data.color_id)) : null
+const saving = ref(false)
 
-  const updated = {
-    name: data.name,
-    code: data.code,
-    category_id: data.category_id,
-    category: selectedCat ? selectedCat.name : 'Fabrics',
-    unit: selectedUnit ? selectedUnit.code : 'm',
-    sale_unit: data.sale_unit,
-    purchase_unit: data.purchase_unit,
-    stock: data.stock,
-    cost: data.cost,
-    price: data.price,
-    alert_quantity: data.alert_quantity,
-    barcode_type_id: data.barcode_type_id,
-    is_service: data.is_service ? 1 : 0,
-    color_id: selectedClr ? selectedClr.id : null,
-    colorName: selectedClr ? selectedClr.name : '',
-    colorCode: selectedClr ? selectedClr.code : '',
-    image: data.image || ''
-  }
-
-  const success = updateProduct(productId.value, updated)
-  if (success) {
-    showAlert(`"${updated.name}" updated successfully!`, "Updated", "success")
-    router.push('/inventory')
-  } else {
-    showAlert("Could not update product. The record may no longer exist.", "Error", "error")
+const handleUpdate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await updateProduct(productId.value, data)
+    await router.push('/inventory')
+    await showAlert(`Product "${data.name}" updated successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Update Product', 'error')
+    }
+  } finally {
+    saving.value = false
   }
 }
 </script>

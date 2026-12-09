@@ -164,8 +164,14 @@ const handleDeleteCategory = async (cat) => {
     "Delete Category"
   )
   if (result.isConfirmed) {
-    stateDeleteCategory(cat.id)
-    showAlert(`Category "${cat.name}" deleted successfully!`, "Deleted", "success")
+    try {
+      await stateDeleteCategory(cat.id)
+      await showAlert(`Category "${cat.name}" deleted successfully!`, "Deleted", "success")
+    } catch (error) {
+      if (error?.statusCode !== 401) {
+        await showAlert(error?.message || 'Try again.', 'Could Not Delete Category', 'error')
+      }
+    }
   }
 }
 </script>

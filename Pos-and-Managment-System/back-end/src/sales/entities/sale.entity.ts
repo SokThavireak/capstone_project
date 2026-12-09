@@ -2,12 +2,14 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { SaleLine } from './sale-line.entity';
 
 @Entity('sales')
+@Index('idx_sales_cashier_idempotency', ['cashierId', 'idempotencyKey'], { unique: true })
 export class Sale {
   @PrimaryGeneratedColumn()
   id: number;
@@ -15,7 +17,7 @@ export class Sale {
   @Column({ name: 'reference_no', unique: true })
   referenceNo: string;
 
-  @Column({ name: 'idempotency_key', type: 'varchar', nullable: true, unique: true })
+  @Column({ name: 'idempotency_key', type: 'varchar', nullable: true })
   idempotencyKey: string | null;
 
   @Column({ name: 'order_type', default: 'direct' })

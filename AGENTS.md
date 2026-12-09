@@ -24,7 +24,6 @@ From `Pos-and-Managment-System/back-end`:
 - `npm test` — Run Jest unit tests
 - `npm run migration:run` — Apply pending TypeORM migrations
 - `npm run create-admin` — Create the first `ADMIN` user
-- `npm run seed` — Optional development seed (units, categories, colors, sample products)
 
 From `Pos-and-Managment-System`:
 - `docker compose up -d --build` — Start PostgreSQL, NestJS, and Nuxt

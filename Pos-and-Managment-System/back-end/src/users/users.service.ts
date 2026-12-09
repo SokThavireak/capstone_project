@@ -261,6 +261,30 @@ export class UsersService {
     return saved;
   }
 
+  async deleteGroup(id: number, actor: User) {
+    return this.groupRepo.manager.transaction(async (manager) => {
+      const group = await manager.findOne(UserGroup, {
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!group) throw new NotFoundException('Group not found');
+      if (['ADMIN', 'CASHIER', 'AUDITOR'].includes(group.code)) {
+        throw new ConflictException('Built-in role groups cannot be deleted');
+      }
+      if (await manager.existsBy(User, { groupId: id })) {
+        throw new ConflictException('Reassign the staff in this role group before deleting it');
+      }
+      await manager.delete(UserGroup, id);
+      await this.auditService.log({
+        actorId: actor.id,
+        userName: actor.name,
+        action: 'GROUP_DELETED',
+        description: `Deleted unused role group ${group.name}`,
+      }, manager);
+      return { success: true };
+    });
+  }
+
   private mapUser(u: User) {
     return {
       id: u.id,

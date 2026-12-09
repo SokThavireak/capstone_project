@@ -49,29 +49,62 @@
         
         <!-- Action Buttons -->
         <div class="flex flex-wrap gap-2">
-          <button @click="handleExport" class="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-[#1C181C] text-stone-700 dark:text-stone-200 border border-stone-200/80 dark:border-stone-800 rounded-full hover:bg-stone-50 font-bold shadow-xs transition-all btn-press flex items-center justify-center gap-1.5 text-xs cursor-pointer" :title="$t('actions.export')">
+          <button type="button" @click="handleExport" :disabled="exporting" class="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-[#1C181C] text-stone-700 dark:text-stone-200 border border-stone-200/80 dark:border-stone-800 rounded-full hover:bg-stone-50 font-bold shadow-xs transition-all btn-press flex items-center justify-center gap-1.5 text-xs cursor-pointer disabled:opacity-50" title="Export inventory CSV">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#C5A059]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
             <span>{{ $t('actions.export') }}</span>
           </button>
           
-          <label class="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-[#1C181C] text-stone-700 dark:text-stone-200 border border-stone-200/80 dark:border-stone-800 rounded-full hover:bg-stone-50 font-bold shadow-xs transition-all btn-press flex items-center justify-center gap-1.5 text-xs cursor-pointer" :title="$t('actions.import')">
+          <button v-if="canManageProducts" type="button" @click="showImport = !showImport" :aria-expanded="showImport" aria-controls="inventory-import" :disabled="importBusy" class="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-[#1C181C] text-stone-700 dark:text-stone-200 border border-stone-200/80 dark:border-stone-800 rounded-full hover:bg-stone-50 font-bold shadow-xs transition-all btn-press flex items-center justify-center gap-1.5 text-xs cursor-pointer disabled:opacity-50" :title="$t('actions.import')">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#C5A059]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
             <span>{{ $t('actions.import') }}</span>
-            <input type="file" class="hidden" accept=".xlsx, .xls, .csv" @change="handleImport" />
-          </label>
+          </button>
 
           <button v-if="selectedProductsToPrint.length > 0" @click="showQrModal = true" class="flex-1 sm:flex-none px-4 py-2 bg-[#C5A059] hover:bg-[#B58739] text-stone-900 rounded-full font-bold shadow-md transition-all btn-press flex items-center justify-center gap-1.5 text-xs whitespace-nowrap cursor-pointer">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
             <span>{{ $t('actions.print_labels') }} ({{ selectedProductsToPrint.length }})</span>
           </button>
 
-          <NuxtLink to="/inventory/add" class="flex-1 sm:flex-none bg-[#7A1A24] hover:bg-[#94222E] text-white px-5 py-2 rounded-full font-bold shadow-md hover:shadow-lg transition-all btn-press whitespace-nowrap text-xs text-center flex items-center justify-center gap-1.5 cursor-pointer">
+          <NuxtLink v-if="canManageProducts" to="/inventory/add" class="flex-1 sm:flex-none bg-[#7A1A24] hover:bg-[#94222E] text-white px-5 py-2 rounded-full font-bold shadow-md hover:shadow-lg transition-all btn-press whitespace-nowrap text-xs text-center flex items-center justify-center gap-1.5 cursor-pointer">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
             <span>{{ $t('actions.add') }}</span>
           </NuxtLink>
         </div>
       </div>
     </div>
+
+    <section v-if="showImport && canManageProducts" id="inventory-import" aria-labelledby="inventory-import-title" class="mb-5 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#1C181C] p-4 md:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="inventory-import-title" class="font-bold">Import product CSV</h2>
+        <button type="button" class="text-xs font-bold underline underline-offset-2 cursor-pointer" @click="downloadTemplate">Download CSV template</button>
+      </div>
+      <p class="mt-1 text-xs text-stone-600 dark:text-stone-300">Stock values in the CSV set opening stock for new SKUs. Use stock adjustments to change stock for existing products.</p>
+      <input aria-label="Product CSV file" type="file" accept=".csv,text/csv" :disabled="importBusy" @change="previewImport" class="mt-3 block max-w-full text-sm" />
+      <p v-if="importBusy" role="status" class="mt-3 text-sm">{{ importBusy === 'apply' ? 'Applying import…' : 'Validating CSV…' }}</p>
+      <p v-if="importError" role="alert" class="mt-3 text-sm font-semibold text-rose-700 dark:text-rose-400">{{ importError }}</p>
+
+      <div v-if="importPreview" class="mt-4">
+        <p role="status" class="text-sm font-semibold">{{ importPreview.validRows }} ready, {{ importPreview.invalidRows }} with errors</p>
+        <div class="my-3 max-h-56 overflow-auto rounded-lg border border-stone-200 dark:border-stone-800">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-stone-50 dark:bg-stone-900">
+              <tr><th class="p-2">Row</th><th class="p-2">SKU / Product</th><th class="p-2">Stock</th><th class="p-2">Result</th></tr>
+            </thead>
+            <tbody class="divide-y divide-stone-100 dark:divide-stone-800">
+              <tr v-for="row in importPreview.rows" :key="row.row">
+                <td class="p-2">{{ row.row }}</td>
+                <td class="p-2">{{ row.code }} {{ row.name }}</td>
+                <td class="p-2 tabular-nums">{{ row.stock }} {{ row.unit }}</td>
+                <td class="p-2">
+                  <span v-if="row.errors.length" class="text-rose-700 dark:text-rose-400">{{ row.errors.join(' · ') }}</span>
+                  <span v-else>{{ row.action === 'create' ? 'Create product' : 'Update product' }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <button type="button" :disabled="!!importBusy || importPreview.invalidRows > 0" @click="applyImport" class="rounded-full bg-[#7A1A24] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Apply import</button>
+      </div>
+    </section>
 
     <!-- Table Card -->
     <div class="bg-white dark:bg-[#1C181C] rounded-3xl shadow-xs border border-stone-200/70 dark:border-stone-800/80 flex-grow overflow-hidden flex flex-col">
@@ -177,11 +210,11 @@
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
                     <span>{{ $t('actions.view') }}</span>
                   </NuxtLink>
-                  <NuxtLink :to="'/inventory/edit?id=' + product.id" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 transition inline-flex items-center gap-1 uppercase tracking-wider" :title="$t('actions.edit')">
+                  <NuxtLink v-if="canManageProducts" :to="'/inventory/edit?id=' + product.id" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 transition inline-flex items-center gap-1 uppercase tracking-wider" :title="$t('actions.edit')">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
                     <span>{{ $t('actions.edit') }}</span>
                   </NuxtLink>
-                  <button @click="deleteProduct(product)" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer" :title="$t('actions.delete')">
+                  <button v-if="canManageProducts" @click="deleteProduct(product)" class="px-2.5 py-1 text-xs font-bold rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer" :title="$t('actions.delete')">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     <span>{{ $t('actions.delete') }}</span>
                   </button>
@@ -357,7 +390,16 @@ watch(searchQuery, (val) => {
   }
 })
 
-const { products, categories, units, colors, deleteProduct: stateDeleteProduct, clearAllData } = usePosState()
+const { products, categories, units, colors, currentUser, refreshCatalog, deleteProduct: stateDeleteProduct } = usePosState()
+const canManageProducts = computed(() => ['ADMIN', 'AUDITOR'].includes(currentUser.value?.role))
+const api = useApi()
+const { showAlert } = useUiAlert()
+const exporting = ref(false)
+const showImport = ref(false)
+const importBusy = ref('')
+const importError = ref('')
+const importCsv = ref('')
+const importPreview = ref(null)
 
 // filteredProducts: replaces unbound mockInventory alias — fully reactive to search + Smart Filter
 const filteredProducts = computed(() => {
@@ -438,17 +480,81 @@ const printQr = () => {
   }, 250);
 }
 
-const handleExport = () => {
-  const { showAlert } = useUiAlert()
-  showAlert("Exporting inventory to Excel (.xlsx)...", "Exporting", "info");
+const downloadCsv = (filename, content) => {
+  const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-const handleImport = (event) => {
-  const file = event.target.files[0];
-  if (file) {
-    const { showAlert } = useUiAlert()
-    showAlert(`Importing products from ${file.name}...\n(UI Mockup)`, "Importing", "info");
-    event.target.value = null; // reset input
+const handleExport = async () => {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const report = await api.post('/reports/export/inventory')
+    downloadCsv(report.filename, report.csv_content)
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Export Inventory', 'error')
+    }
+  } finally {
+    exporting.value = false
+  }
+}
+
+const downloadTemplate = async () => {
+  try {
+    const csv = await api.get('/products/import/template')
+    downloadCsv('product-import-template.csv', csv)
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Download Template', 'error')
+    }
+  }
+}
+
+const previewImport = async (event) => {
+  const file = event.target.files?.[0]
+  if (!file || importBusy.value) return
+  event.target.value = ''
+  importPreview.value = null
+  importCsv.value = ''
+  importError.value = ''
+  importBusy.value = 'preview'
+  try {
+    const csv = await file.text()
+    importPreview.value = await api.post('/products/import/preview', { csv })
+    importCsv.value = csv
+  } catch (error) {
+    importError.value = error?.message || 'Could not preview the CSV.'
+  } finally {
+    importBusy.value = ''
+  }
+}
+
+const applyImport = async () => {
+  if (importBusy.value || !importPreview.value || importPreview.value.invalidRows > 0) return
+  importError.value = ''
+  importBusy.value = 'apply'
+  try {
+    const result = await api.post('/products/import/apply', { csv: importCsv.value })
+    importPreview.value = null
+    importCsv.value = ''
+    showImport.value = false
+    selectedProductsToPrint.value = []
+    try {
+      await refreshCatalog()
+    } catch {
+      await showAlert('The import succeeded. Reload the page to see the updated inventory.', 'Inventory Refresh Failed', 'warning')
+      return
+    }
+    await showAlert(`${result.created} created, ${result.updated} updated.`, 'Inventory Imported', 'success')
+  } catch (error) {
+    importError.value = error?.message || 'Could not apply the CSV.'
+  } finally {
+    importBusy.value = ''
   }
 }
 
@@ -486,8 +592,14 @@ const deleteProduct = async (product) => {
   const { showConfirm, showAlert } = useUiAlert()
   const result = await showConfirm(`Are you sure you want to delete ${product.name}?`, "Delete Product")
   if (result.isConfirmed) {
-    stateDeleteProduct(product.id)
-    showAlert(`Product "${product.name}" deleted successfully!`, "Deleted", "success")
+    try {
+      await stateDeleteProduct(product.id)
+      await showAlert(`Product "${product.name}" deleted successfully!`, "Deleted", "success")
+    } catch (error) {
+      if (error?.statusCode !== 401) {
+        await showAlert(error?.message || 'Try again.', 'Could Not Delete Product', 'error')
+      }
+    }
   }
 }
 </script>

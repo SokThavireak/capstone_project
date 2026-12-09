@@ -1,0 +1,11 @@
+services:
+  postgres:
+    container_name: !reset null
+  backend:
+    container_name: !reset null
+    image: pos-and-managment-system-backend:latest
+    ports: !override ["127.0.0.1:43170:4000"]
+  frontend:
+    container_name: !reset null
+    image: pos-and-managment-system-frontend:latest
+    ports: !override ["127.0.0.1:43171:3000"]

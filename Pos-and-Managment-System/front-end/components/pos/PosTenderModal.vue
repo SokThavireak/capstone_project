@@ -278,7 +278,7 @@
                   </div>
                 </div>
                 <span class="font-bold text-right font-mono ml-2 tabular-nums">
-                  ${{ ((item.price || 0) * (item.quantity || 1)).toFixed(2) }}
+                  ${{ checkoutLineAmounts(item).gross.toFixed(2) }}
                 </span>
               </div>
             </div>
@@ -335,6 +335,7 @@
 import { ref, computed, watch } from 'vue'
 import Decimal from 'decimal.js'
 import { useStoreBranding } from '~/composables/useStoreBranding'
+import { checkoutLineAmounts } from '~/utils/saleWorkflow'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -357,7 +358,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  (e: 'checkout', shouldPrint: boolean, tender: { payment_method: 'cash' | 'khqr'; cash_tendered_usd?: number; khqr_confirmed?: boolean }): void
+  (e: 'checkout', printFormat: 'a5' | '80mm' | null, tender: { payment_method: 'cash' | 'khqr'; cash_tendered_usd?: number; khqr_confirmed?: boolean }): void
 }>()
 
 const { storeConfig, storeNameEn, storeNameKm, storeAddress, storePhone, storeLogo } = useStoreBranding()
@@ -367,15 +368,17 @@ const paymentMethod = ref<'scan' | 'cash'>('scan')
 const cashReceivedUSD = ref<number | null>(null)
 const khqrConfirmed = ref(false)
 const canSubmit = computed(() => paymentMethod.value === 'cash'
-  ? Number.isFinite(Number(cashReceivedUSD.value)) && Number(cashReceivedUSD.value) >= props.cartTotal
+  ? typeof cashReceivedUSD.value === 'number' && Number.isFinite(cashReceivedUSD.value) &&
+    new Decimal(cashReceivedUSD.value).gte(props.cartTotal)
   : khqrConfirmed.value)
 
 function submit(shouldPrint: boolean) {
   if (props.isProcessing || !canSubmit.value) return
+  const printFormat = shouldPrint ? activePrintFormat.value : null
   if (paymentMethod.value === 'cash') {
-    emit('checkout', shouldPrint, { payment_method: 'cash', cash_tendered_usd: Number(cashReceivedUSD.value) })
+    emit('checkout', printFormat, { payment_method: 'cash', cash_tendered_usd: Number(cashReceivedUSD.value) })
   } else {
-    emit('checkout', shouldPrint, { payment_method: 'khqr', khqr_confirmed: true })
+    emit('checkout', printFormat, { payment_method: 'khqr', khqr_confirmed: true })
   }
 }
 
@@ -383,6 +386,7 @@ defineExpose({ submit })
 
 watch(() => props.modelValue, (open) => {
   if (open) {
+    activePrintFormat.value = props.storeSettings?.printFormat === '80mm' ? '80mm' : 'a5'
     paymentMethod.value = 'scan'
     cashReceivedUSD.value = null
     khqrConfirmed.value = false
@@ -403,15 +407,18 @@ const previewInvoiceData = computed(() => {
     subtotal: props.cartSubtotal,
     itemDiscounts: props.cartItemDiscounts,
     globalDiscount: props.globalDiscountAmount,
-    items: (props.cart || []).map(item => ({
-      id: item.id,
-      name: item.name,
-      price: item.price,
-      quantity: item.quantity,
-      unit: item.unit || 'm',
-      discount: item.discount || 0,
-      total: (item.price * item.quantity) - (item.discount || 0)
-    }))
+    items: props.cart.map(item => {
+      const { discount, net } = checkoutLineAmounts(item)
+      return {
+        id: item.id,
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+        unit: item.unit || 'm',
+        discount: discount.toNumber(),
+        total: net.toNumber()
+      }
+    })
   }
 })
 

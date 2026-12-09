@@ -93,17 +93,24 @@
           />
         </div>
         <div>
-          <label class="block text-xs md:text-sm font-bold mb-2 text-stone-700 dark:text-stone-300">
-            {{ $t('form.current_stock') }} <span class="text-[#7A1A24]">*</span>
+          <label for="product-stock" class="block text-xs md:text-sm font-bold mb-2 text-stone-700 dark:text-stone-300">
+            {{ isEdit ? $t('form.current_stock') : 'Opening stock' }} <span v-if="!isEdit" class="text-[#7A1A24]">*</span>
           </label>
           <input 
+            id="product-stock"
             v-model.number="form.stock" 
             type="number" 
-            step="any" 
+            min="0"
+            step="0.0001"
+            :readonly="isEdit"
+            :aria-describedby="isEdit ? 'product-stock-help' : undefined"
             class="w-full px-4 py-2.5 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059] bg-white dark:bg-stone-800 font-mono tabular-nums text-xs md:text-sm transition" 
             placeholder="e.g. 50.5" 
-            required 
+            :required="!isEdit"
           />
+          <p v-if="isEdit" id="product-stock-help" class="mt-1 text-xs text-stone-500 dark:text-stone-400">
+            Change stock through <NuxtLink to="/adjustments/add" class="underline">{{ $t('nav.adjustments') }}</NuxtLink>.
+          </p>
         </div>
         <div>
           <label class="block text-xs md:text-sm font-bold mb-2 text-stone-700 dark:text-stone-300">
@@ -232,8 +239,8 @@
           {{ $t('actions.cancel') }}
         </NuxtLink>
         <button 
-          type="submit" 
-          class="bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
+          type="submit" :disabled="saving"
+          class="disabled:opacity-50 bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
         >
           {{ isEdit ? $t('actions.save_changes') : $t('actions.save') }}
         </button>
@@ -245,7 +252,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { usePosState } from '~/composables/usePosState'
+import { usePosState, type Product } from '~/composables/usePosState'
 
 export interface ProductFormData {
   name: string
@@ -266,6 +273,7 @@ export interface ProductFormData {
 const props = withDefaults(defineProps<{
   initialData?: Partial<ProductFormData>
   isEdit?: boolean
+  saving?: boolean
 }>(), {
   initialData: () => ({
     name: '',
@@ -273,8 +281,8 @@ const props = withDefaults(defineProps<{
     category_id: '',
     barcode_type_id: 1,
     is_service: false,
-    sale_unit: 1,
-    purchase_unit: 1,
+    sale_unit: '',
+    purchase_unit: '',
     stock: 0,
     cost: 0,
     price: 0,
@@ -285,8 +293,14 @@ const props = withDefaults(defineProps<{
   isEdit: false
 })
 
+type ProductInput = Pick<Product,
+  'name' | 'code' | 'category_id' | 'unit' | 'sale_unit' | 'purchase_unit' |
+  'stock' | 'cost' | 'price' | 'alert_quantity' | 'barcode_type_id' |
+  'is_service' | 'color_id' | 'image'
+>
+
 const emit = defineEmits<{
-  (e: 'submit', data: ProductFormData): void
+  (e: 'submit', data: Omit<ProductInput, 'unit' | 'stock'> & { unit?: string; stock?: number }): void
 }>()
 
 const { categories, units, colors } = usePosState()
@@ -339,8 +353,8 @@ const form = ref<ProductFormData>({
   category_id: props.initialData?.category_id ?? '',
   barcode_type_id: props.initialData?.barcode_type_id ?? 1,
   is_service: !!props.initialData?.is_service,
-  sale_unit: props.initialData?.sale_unit ?? 1,
-  purchase_unit: props.initialData?.purchase_unit ?? 1,
+  sale_unit: props.initialData?.sale_unit ?? '',
+  purchase_unit: props.initialData?.purchase_unit ?? '',
   stock: props.initialData?.stock ?? 0,
   cost: props.initialData?.cost ?? 0,
   price: props.initialData?.price ?? 0,
@@ -357,8 +371,8 @@ watch(() => props.initialData, (newVal) => {
       category_id: newVal.category_id ?? '',
       barcode_type_id: newVal.barcode_type_id ?? 1,
       is_service: !!newVal.is_service,
-      sale_unit: newVal.sale_unit ?? 1,
-      purchase_unit: newVal.purchase_unit ?? 1,
+      sale_unit: newVal.sale_unit ?? '',
+      purchase_unit: newVal.purchase_unit ?? '',
       stock: newVal.stock ?? 0,
       cost: newVal.cost ?? 0,
       price: newVal.price ?? 0,
@@ -409,19 +423,21 @@ const readFile = (file: File) => {
 
 const handleSubmit = () => {
   if (!form.value.name.trim() || !form.value.code.trim()) return
+  const saleUnit = units.value.find(unit => unit.id === Number(form.value.sale_unit))
   emit('submit', {
-    ...form.value,
     name: form.value.name.trim(),
     code: form.value.code.trim().toUpperCase(),
-    category_id: Number(form.value.category_id),
-    sale_unit: Number(form.value.sale_unit),
-    purchase_unit: form.value.purchase_unit ? Number(form.value.purchase_unit) : Number(form.value.sale_unit),
-    stock: Number(form.value.stock) || 0,
+    category_id: Number(form.value.category_id) || null,
+    unit: saleUnit?.code,
+    sale_unit: Number(form.value.sale_unit) || null,
+    purchase_unit: Number(form.value.purchase_unit) || saleUnit?.id || null,
+    ...(!props.isEdit && { stock: Number(form.value.stock) || 0 }),
     cost: Number(form.value.cost) || 0,
     price: Number(form.value.price) || 0,
-    alert_quantity: Number(form.value.alert_quantity) || 5,
+    alert_quantity: Number(form.value.alert_quantity) || 0,
     barcode_type_id: Number(form.value.barcode_type_id) || 1,
-    color_id: form.value.color_id ? Number(form.value.color_id) : '',
+    is_service: form.value.is_service ? 1 : 0,
+    color_id: Number(form.value.color_id) || null,
     image: form.value.image || ''
   })
 }

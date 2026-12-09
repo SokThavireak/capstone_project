@@ -34,6 +34,7 @@
       <FormsColorForm 
         :initial-data="initialData" 
         :is-edit="true" 
+        :saving="saving"
         @submit="handleUpdate" 
       />
     </div>
@@ -74,13 +75,21 @@ onMounted(() => {
   }
 })
 
-const handleUpdate = (data) => {
-  const success = updateColor(colorId.value, data)
-  if (success) {
-    showAlert(`Color "${data.name}" updated successfully!`, "Updated", "success")
-    router.push('/colors')
-  } else {
-    showAlert("Could not update color. The record may no longer exist.", "Error", "error")
+const saving = ref(false)
+
+const handleUpdate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await updateColor(colorId.value, data)
+    await router.push('/colors')
+    await showAlert(`Color "${data.name}" updated successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Update Color', 'error')
+    }
+  } finally {
+    saving.value = false
   }
 }
 </script>

@@ -21,11 +21,12 @@
       </div>
     </div>
 
-    <FormsCategoryForm @submit="handleCreate" />
+    <FormsCategoryForm :saving="saving" @submit="handleCreate" />
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
@@ -33,17 +34,21 @@ const router = useRouter()
 const { addCategory } = usePosState()
 const { showAlert } = useUiAlert()
 
-const handleCreate = (data) => {
-  const newCategory = {
-    id: Date.now(),
-    name: data.name,
-    code: data.code,
-    parent_id: data.parent_id,
-    status: data.status
-  }
+const saving = ref(false)
 
-  addCategory(newCategory)
-  showAlert(`Category "${data.name}" created successfully!`, "Success", "success")
-  router.push('/categories')
+const handleCreate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await addCategory(data)
+    await router.push('/categories')
+    await showAlert(`Category "${data.name}" created successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Create Category', 'error')
+    }
+  } finally {
+    saving.value = false
+  }
 }
 </script>

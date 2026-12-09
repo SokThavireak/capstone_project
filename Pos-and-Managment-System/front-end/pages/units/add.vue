@@ -21,11 +21,12 @@
       </div>
     </div>
 
-    <FormsUnitForm @submit="handleCreate" />
+    <FormsUnitForm :saving="saving" @submit="handleCreate" />
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
@@ -33,16 +34,21 @@ const router = useRouter()
 const { addUnit } = usePosState()
 const { showAlert } = useUiAlert()
 
-const handleCreate = (data) => {
-  const newUnit = {
-    id: Date.now(),
-    name: data.name,
-    code: data.code,
-    base_unit: data.base_unit
-  }
+const saving = ref(false)
 
-  addUnit(newUnit)
-  showAlert(`Unit "${data.name}" created successfully!`, "Success", "success")
-  router.push('/units')
+const handleCreate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await addUnit(data)
+    await router.push('/units')
+    await showAlert(`Measurement Unit "${data.name}" created successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Create Measurement Unit', 'error')
+    }
+  } finally {
+    saving.value = false
+  }
 }
 </script>

@@ -3,6 +3,8 @@ import Decimal from 'decimal.js'
 type Amount = Decimal.Value
 type DiscountType = 'percent' | 'fixed'
 type PricedItem = { price: Amount; quantity: Amount; discount?: Amount; discountType?: DiscountType }
+type CartStockProduct = { id: number; stock: Amount; is_service?: number | boolean }
+type CartStockLine = { id: number; cartItemId: string; quantity: Amount }
 type ReturnItem = {
   id: number
   saleLineId?: number
@@ -10,6 +12,7 @@ type ReturnItem = {
   returned_quantity?: Amount
   refunded_amount?: Amount
   net_line_total?: Amount
+  refundable_line_total?: Amount
   returnQty: Amount
 }
 
@@ -17,15 +20,46 @@ const roundUSD = (value: Decimal) => value.toDecimalPlaces(2, Decimal.ROUND_HALF
 const toKHR = (value: Decimal, rate: Amount) => value.times(rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber()
 
 const discountAmount = (gross: Decimal, value: Amount, type: DiscountType) =>
-  roundUSD(type === 'fixed' ? Decimal.min(gross, value) : gross.times(value).div(100))
+  Decimal.min(gross, roundUSD(type === 'fixed' ? Decimal.min(gross, value) : gross.times(value).div(100)))
+
+export function parseCartQuantity(value: number | string) {
+  try {
+    const quantity = new Decimal(typeof value === 'string' ? value.trim() : value)
+    return quantity.isFinite() && quantity.gt(0) && quantity.decimalPlaces() <= 4 ? quantity : null
+  } catch {
+    return null
+  }
+}
+
+export function remainingCartStock(product: CartStockProduct, cart: CartStockLine[], excludedLineId?: string) {
+  if (product.is_service) return null
+  const used = cart.reduce((total, line) => {
+    return line.id === product.id && line.cartItemId !== excludedLineId ? total.plus(line.quantity) : total
+  }, new Decimal(0))
+  return Decimal.max(0, new Decimal(product.stock).minus(used))
+}
+
+export function checkoutMayHaveSaved(statusCode: number | undefined, wasRetry: boolean, sessionChanged = false) {
+  if (sessionChanged) return true
+  // The sale service resolves the retry key before validating the order and returning 400 or 409.
+  if (statusCode === 400 || statusCode === 409) return false
+  if (wasRetry) return true
+  return statusCode === undefined || statusCode === 408 || statusCode === 429 || statusCode >= 500
+}
+
+export function checkoutLineAmounts(item: PricedItem) {
+  const gross = new Decimal(item.price).times(item.quantity)
+  const discount = discountAmount(gross, item.discount || 0, item.discountType || 'percent')
+  return { gross, discount, net: gross.minus(discount) }
+}
 
 export function checkoutTotals(items: PricedItem[], discount: Amount, type: DiscountType, rate: Amount) {
   let subtotal = new Decimal(0)
   let itemDiscounts = new Decimal(0)
   for (const item of items) {
-    const gross = new Decimal(item.price).times(item.quantity)
+    const { gross, discount } = checkoutLineAmounts(item)
     subtotal = subtotal.plus(gross)
-    itemDiscounts = itemDiscounts.plus(discountAmount(gross, item.discount || 0, item.discountType || 'percent'))
+    itemDiscounts = itemDiscounts.plus(discount)
   }
   const afterItemDiscounts = subtotal.minus(itemDiscounts)
   const orderDiscount = discountAmount(afterItemDiscounts, discount || 0, type)
@@ -50,15 +84,19 @@ export function returnLines(items: ReturnItem[]) {
   }))
 }
 
-export function refundPreview(items: ReturnItem[], rate: Amount) {
+export function refundPreview(items: ReturnItem[], rate: Amount, invoice?: { paid: Amount; refunded: Amount }) {
   const total = items.reduce((sum, item) => {
-    const quantity = Decimal.min(remainingQuantity(item), Decimal.max(0, item.returnQty || 0))
+    const originalQuantity = new Decimal(item.quantity)
+    const returnedQuantity = new Decimal(item.returned_quantity ?? 0)
+    const remaining = Decimal.max(0, originalQuantity.minus(returnedQuantity))
+    const quantity = Decimal.min(remaining, Decimal.max(0, item.returnQty || 0))
     if (quantity.isZero()) return sum
-    const net = new Decimal(item.net_line_total ?? 0)
-    const refund = quantity.eq(remainingQuantity(item))
-      ? net.minus(item.refunded_amount ?? 0)
-      : roundUSD(net.times(quantity).div(item.quantity))
+    const net = roundUSD(new Decimal(item.refundable_line_total ?? item.net_line_total ?? 0))
+    const refunded = new Decimal(item.refunded_amount ?? 0)
+    const target = roundUSD(net.times(returnedQuantity.plus(quantity)).div(originalQuantity))
+    const refund = Decimal.max(0, Decimal.min(target.minus(refunded), net.minus(refunded)))
     return sum.plus(refund)
   }, new Decimal(0))
-  return { usd: total.toNumber(), khr: toKHR(total, rate) }
+  const refund = invoice ? Decimal.min(total, Decimal.max(0, new Decimal(invoice.paid).minus(invoice.refunded))) : total
+  return { usd: refund.toNumber(), khr: toKHR(refund, rate) }
 }

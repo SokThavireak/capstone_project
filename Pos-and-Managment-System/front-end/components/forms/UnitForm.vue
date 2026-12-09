@@ -42,12 +42,13 @@
         </div>
         <div v-if="form.base_unit">
           <label class="block text-xs md:text-sm font-bold mb-2 text-stone-700 dark:text-stone-300">
-            Conversion Operator Value <span class="text-[#7A1A24]">*</span>
+            Conversion Factor <span class="text-[#7A1A24]">*</span>
           </label>
           <input 
-            v-model.number="form.operator_value" 
+            v-model.number="form.conversion_factor"
             type="number" 
             step="any"
+            min="0.0001"
             class="w-full px-4 py-2.5 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059] bg-white dark:bg-stone-800 font-mono tabular-nums text-xs md:text-sm transition" 
             placeholder="e.g. 50" 
             required 
@@ -63,8 +64,8 @@
           {{ $t('actions.cancel') }}
         </NuxtLink>
         <button 
-          type="submit" 
-          class="bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
+          type="submit" :disabled="saving"
+          class="disabled:opacity-50 bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
         >
           {{ isEdit ? $t('actions.save_changes') : $t('actions.save') }}
         </button>
@@ -82,20 +83,19 @@ export interface UnitFormData {
   code: string
   name: string
   base_unit: number | null
-  operator: string
-  operator_value: number
+  conversion_factor: number
 }
 
 const props = withDefaults(defineProps<{
   initialData?: Partial<UnitFormData> & { id?: number }
   isEdit?: boolean
+  saving?: boolean
 }>(), {
   initialData: () => ({
     code: '',
     name: '',
     base_unit: null,
-    operator: '*',
-    operator_value: 1
+    conversion_factor: 1
   }),
   isEdit: false
 })
@@ -118,8 +118,7 @@ const form = ref<UnitFormData>({
   code: props.initialData?.code || '',
   name: props.initialData?.name || '',
   base_unit: props.initialData?.base_unit ?? null,
-  operator: props.initialData?.operator || '*',
-  operator_value: props.initialData?.operator_value ?? 1
+  conversion_factor: props.initialData?.conversion_factor ?? 1
 })
 
 watch(() => props.initialData, (newVal) => {
@@ -128,8 +127,7 @@ watch(() => props.initialData, (newVal) => {
       code: newVal.code || '',
       name: newVal.name || '',
       base_unit: newVal.base_unit ?? null,
-      operator: newVal.operator || '*',
-      operator_value: newVal.operator_value ?? 1
+      conversion_factor: newVal.conversion_factor ?? 1
     }
   }
 }, { deep: true })
@@ -145,7 +143,7 @@ const handleSubmit = () => {
     ...form.value,
     name: form.value.name.trim(),
     code: form.value.code.trim().toUpperCase(),
-    operator_value: form.value.base_unit ? Number(form.value.operator_value) || 1 : 1
+    conversion_factor: form.value.base_unit ? Number(form.value.conversion_factor) : 1
   })
 }
 </script>

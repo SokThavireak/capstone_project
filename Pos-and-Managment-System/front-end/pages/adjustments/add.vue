@@ -58,8 +58,9 @@
             <input 
               v-model.number="form.quantity" 
               type="number" 
-              step="any" 
+              step="0.0001"
               min="0.0001"
+              max="9999999999.9999"
               class="w-full px-4 py-2.5 bg-stone-50/50 dark:bg-stone-950/50 border border-stone-200 dark:border-stone-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] text-stone-900 dark:text-stone-100 font-mono tabular-nums text-xs transition" 
               placeholder="e.g. 2.5" 
               required 

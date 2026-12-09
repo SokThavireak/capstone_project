@@ -4,13 +4,35 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ObjectLiteral, Repository, SelectQueryBuilder } from 'typeorm';
 import Decimal from 'decimal.js';
 import { Sale } from '../sales/entities/sale.entity';
+import { SaleLine } from '../sales/entities/sale-line.entity';
+import { SaleReturn } from '../sales/entities/sale-return.entity';
 import { Product } from '../catalog/entities/product.entity';
 import { StockMovement } from '../adjustments/entities/stock-movement.entity';
 import { ReportExport } from './entities/report-export.entity';
 import { User } from '../users/entities/user.entity';
+import { businessDateRange } from '../common/business-date-range';
+
+const businessDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Phnom_Penh',
+});
+
+function dateFilter<T extends ObjectLiteral>(
+  query: SelectQueryBuilder<T>,
+  range: ReturnType<typeof businessDateRange>,
+) {
+  if (range.start) query.andWhere(`${query.alias}.createdAt >= :from`, { from: range.start });
+  if (range.end) query.andWhere(`${query.alias}.createdAt ${range.endOperator} :to`, { to: range.end });
+  return query;
+}
+
+function csvText(value?: string | null) {
+  const text = value || '';
+  const prefix = /^[\t\r\n]|^\s*[=+\-@]/.test(text) ? "'" : '';
+  return `"${prefix}${text.replace(/"/g, '""')}"`;
+}
 
 @Injectable()
 export class ReportsService {
@@ -21,36 +43,62 @@ export class ReportsService {
     private readonly movementRepo: Repository<StockMovement>,
     @InjectRepository(ReportExport)
     private readonly exportRepo: Repository<ReportExport>,
+    @InjectRepository(SaleReturn)
+    private readonly returnRepo: Repository<SaleReturn>,
   ) {}
 
   async getDashboard(from?: string, to?: string) {
-    const qb = this.saleRepo
+    const salesQuery = this.saleRepo
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.items', 'items')
       .orderBy('s.createdAt', 'DESC');
+    const returnsQuery = this.returnRepo
+      .createQueryBuilder('r')
+      .leftJoin('r.lines', 'returnLine')
+      .leftJoin(
+        SaleLine,
+        'originalLine',
+        'originalLine.id = returnLine.saleLineId',
+      )
+      .addSelect('returnLine.quantity', 'return_quantity')
+      .addSelect('originalLine.cost', 'original_cost');
 
-    if (from) {
-      const fromStr = from.length === 10 ? `${from}T00:00:00+07:00` : from;
-      qb.andWhere('s.createdAt >= :from', { from: new Date(fromStr) });
-    }
-    if (to) {
-      const toStr = to.length === 10 ? `${to}T23:59:59.999+07:00` : to;
-      qb.andWhere('s.createdAt <= :to', { to: new Date(toStr) });
-    }
+    const range = businessDateRange(from, to);
+    dateFilter(salesQuery, range);
+    dateFilter(returnsQuery, range);
 
-    const sales = await qb.getMany();
+    const [sales, { entities: refunds, raw: returnLines }] = await Promise.all([
+      salesQuery.getMany(),
+      returnsQuery.getRawAndEntities<{
+        return_quantity: string | null;
+        original_cost: string | null;
+      }>(),
+    ]);
 
     let grossRevenue = new Decimal(0);
     let refundsTotal = new Decimal(0);
     let totalCost = new Decimal(0);
+    const dailySales = new Map<string, Decimal>();
+    const addDailyRevenue = (createdAt: Date, amount: Decimal) => {
+      const day = businessDate.format(createdAt);
+      dailySales.set(day, (dailySales.get(day) ?? new Decimal(0)).plus(amount));
+    };
 
     for (const s of sales) {
       grossRevenue = grossRevenue.plus(s.total);
-      refundsTotal = refundsTotal.plus(s.returnedTotal);
+      addDailyRevenue(s.createdAt, new Decimal(s.total));
       for (const l of s.items || []) {
-        const netQty = new Decimal(l.quantity).minus(l.returnedQuantity);
-        totalCost = totalCost.plus(new Decimal(l.cost).times(netQty));
+        totalCost = totalCost.plus(new Decimal(l.cost).times(l.quantity));
       }
+    }
+    for (const refund of refunds) {
+      refundsTotal = refundsTotal.plus(refund.totalRefund);
+      addDailyRevenue(refund.createdAt, new Decimal(refund.totalRefund).negated());
+    }
+    for (const { return_quantity, original_cost } of returnLines) {
+      totalCost = totalCost.minus(
+        new Decimal(original_cost ?? 0).times(return_quantity ?? 0),
+      );
     }
 
     const netRevenue = grossRevenue.minus(refundsTotal);
@@ -70,7 +118,13 @@ export class ReportsService {
       net_revenue: Number(netRevenue.toFixed(2)),
       cost: Number(totalCost.toFixed(2)),
       margin: Number(margin.toFixed(2)),
+      margin_percentage: netRevenue.gt(0)
+        ? margin.div(netRevenue).times(100).toDecimalPlaces(0).toNumber()
+        : 0,
       sales_count: sales.length,
+      daily_sales: [...dailySales]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, net]) => ({ date, net_revenue: Number(net.toFixed(2)) })),
       recent_sales: sales.slice(0, 10).map((s) => ({
         id: s.id,
         reference_no: s.referenceNo,
@@ -107,33 +161,45 @@ export class ReportsService {
     const filename = `${type}-report-${dateSuffix}.csv`;
 
     if (type === 'sales') {
-      const qb = this.saleRepo
-        .createQueryBuilder('s')
-        .orderBy('s.createdAt', 'DESC');
-      if (from) qb.andWhere('s.createdAt >= :from', { from: new Date(from) });
-      if (to) {
-        const toDate = new Date(to);
-        if (to.length === 10) toDate.setUTCHours(23, 59, 59, 999);
-        qb.andWhere('s.createdAt <= :to', { to: toDate });
-      }
-      const rows = await qb.getMany();
+      const range = businessDateRange(from, to);
+      const salesQuery = dateFilter(this.saleRepo.createQueryBuilder('s'), range);
+      const refundsQuery = dateFilter(this.returnRepo.createQueryBuilder('r')
+        .leftJoin(Sale, 's', 's.id = r.saleId')
+        .select('r.id', 'id')
+        .addSelect('r.referenceNo', 'reference')
+        .addSelect('r.createdAt', 'date')
+        .addSelect('r.totalRefund', 'amount')
+        .addSelect('r.actorName', 'cashier')
+        .addSelect('s.customerName', 'customer')
+        .addSelect('s.paymentMethod', 'payment'), range);
+      const [sales, refunds] = await Promise.all([
+        salesQuery.getMany(),
+        refundsQuery.getRawMany<{
+          id: number; reference: string; date: Date; amount: string;
+          cashier: string; customer: string | null; payment: string | null;
+        }>(),
+      ]);
       const header =
-        'Reference,Date,Customer,Payment Method,Total USD,Refunded USD,Net USD,Status,Cashier';
-      const lines = rows.map((s) => {
-        const net = new Decimal(s.total).minus(s.returnedTotal).toFixed(2);
-        return [
-          s.referenceNo,
-          s.createdAt.toISOString(),
-          `"${(s.customerName || '').replace(/"/g, '""')}"`,
-          s.paymentMethod,
-          Number(s.total).toFixed(2),
-          Number(s.returnedTotal).toFixed(2),
-          net,
-          s.saleStatus,
-          `"${(s.cashierName || '').replace(/"/g, '""')}"`,
-        ].join(',');
-      });
-      csvContent = [header, ...lines].join('\n');
+        'Reference,Date,Customer,Payment Method,Total USD,Refunded USD,Net USD,Status,Cashier,Event,Return ID';
+      const rows = [
+        ...sales.map(sale => ({
+          date: sale.createdAt,
+          columns: [
+            sale.referenceNo, sale.createdAt.toISOString(), csvText(sale.customerName), csvText(sale.paymentMethod),
+            new Decimal(sale.total).toFixed(2), '0.00', new Decimal(sale.total).toFixed(2),
+            sale.saleStatus, csvText(sale.cashierName), 'Sale', '',
+          ],
+        })),
+        ...refunds.map(refund => ({
+          date: refund.date,
+          columns: [
+            refund.reference, refund.date.toISOString(), csvText(refund.customer), csvText(refund.payment),
+            '0.00', new Decimal(refund.amount).toFixed(2), new Decimal(refund.amount).negated().toFixed(2),
+            'refund', csvText(refund.cashier), 'Refund', String(refund.id),
+          ],
+        })),
+      ].sort((left, right) => right.date.getTime() - left.date.getTime());
+      csvContent = [header, ...rows.map(row => row.columns.join(','))].join('\n');
     } else if (type === 'inventory') {
       const products = await this.productRepo.find({
         where: { isActive: true },
@@ -143,13 +209,13 @@ export class ReportsService {
       const header = 'SKU,Name,Unit,Price USD,Cost USD,Stock,Alert Quantity,Type';
       const lines = products.map((p) =>
         [
-          p.code,
-          `"${p.name.replace(/"/g, '""')}"`,
-          p.unit,
+          csvText(p.code),
+          csvText(p.name),
+          csvText(p.unit),
           Number(p.price).toFixed(2),
           Number(p.cost).toFixed(2),
-          Number(p.stock).toFixed(2),
-          Number(p.alertQuantity).toFixed(2),
+          new Decimal(p.stock).toFixed(4),
+          new Decimal(p.alertQuantity).toFixed(4),
           p.isService ? 'Service' : 'Physical',
         ].join(','),
       );
@@ -160,12 +226,7 @@ export class ReportsService {
         .leftJoinAndSelect('m.product', 'product')
         .where('m.movementType LIKE :prefix', { prefix: 'adjustment_%' })
         .orderBy('m.createdAt', 'DESC');
-      if (from) qb.andWhere('m.createdAt >= :from', { from: new Date(from) });
-      if (to) {
-        const toDate = new Date(to);
-        if (to.length === 10) toDate.setUTCHours(23, 59, 59, 999);
-        qb.andWhere('m.createdAt <= :to', { to: toDate });
-      }
+      dateFilter(qb, businessDateRange(from, to));
       const rows = await qb.getMany();
       const header =
         'Reference,Date,SKU,Product,Type,Quantity,Unit,Reason,Actor,Reversed';
@@ -173,13 +234,13 @@ export class ReportsService {
         [
           m.referenceNo,
           m.createdAt.toISOString(),
-          m.product?.code || '',
-          `"${(m.product?.name || '').replace(/"/g, '""')}"`,
+          csvText(m.product?.code),
+          csvText(m.product?.name),
           m.movementType.replace('adjustment_', ''),
-          Number(m.quantity).toFixed(2),
-          m.unit,
-          `"${(m.reason || '').replace(/"/g, '""')}"`,
-          `"${(m.actorName || '').replace(/"/g, '""')}"`,
+          new Decimal(m.quantity).toFixed(4),
+          csvText(m.unit),
+          csvText(m.reason),
+          csvText(m.actorName),
           m.isReversed ? 'Yes' : 'No',
         ].join(','),
       );

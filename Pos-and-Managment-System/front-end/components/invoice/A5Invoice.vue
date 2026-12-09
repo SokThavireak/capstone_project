@@ -424,20 +424,9 @@ const balanceUSD = computed(() => {
 }
 
 @media print {
-  @page {
-    size: 148mm 210mm portrait;
-    margin: 4mm 6mm;
-  }
-
-  body {
-    background: #FFFFFF !important;
-    color: #000000 !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
   .a5-invoice-root {
     background: #FFFFFF !important;
+    print-color-adjust: exact;
   }
 
   .a5-page-sheet {

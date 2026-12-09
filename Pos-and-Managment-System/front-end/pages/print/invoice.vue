@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-[#ECE7DF] dark:bg-[#0E0C0F] text-stone-900 print:bg-white print:min-h-0 flex flex-col font-sans select-none">
+  <div class="invoice-print-page min-h-screen bg-[#ECE7DF] dark:bg-[#0E0C0F] text-stone-900 print:bg-white print:min-h-0 flex flex-col font-sans select-none">
     
     <!-- ON-SCREEN TOP CONTROL BAR (STRICTLY HIDDEN DURING PRINT) -->
     <header class="print:hidden sticky top-0 z-50 bg-white/90 dark:bg-stone-900/90 backdrop-blur-md border-b border-stone-200 dark:border-stone-800 px-4 md:px-8 py-3 flex items-center justify-between shadow-xs">
@@ -87,63 +87,7 @@ const { fetchSale, lookupSale, storeSettings, recordInvoicePrint } = usePosState
 
 const exchangeRate = computed(() => storeSettings.value?.exchangeRate || 4050)
 
-// Demo Sample Invoice matching authentic paper receipt for testing and offline verification
-const sampleDemoInvoice = {
-  id: 'POS26/0030',
-  reference_no: 'POS26/0030',
-  date: '25/10/2026',
-  time: '14:30',
-  customer_name: 'General Customer',
-  customer_phone: '',
-  payment_method: 'ABA / KHQR',
-  payment_status: 'Paid',
-  created_by: 'SEANG Kimpheng',
-  items: [
-    {
-      id: 1,
-      name: 'ជាមួងលាតកជើង',
-      product_code: 'OC-11',
-      code: 'OC-11',
-      quantity: 1,
-      unit: 'ក្បិន',
-      price: 180.00,
-      discount: 18.00,
-      total: 162.00
-    },
-    {
-      id: 2,
-      name: 'ជាមួងលាតកជើង',
-      product_code: 'OC-24',
-      code: 'OC-24',
-      quantity: 1,
-      unit: 'ក្បិន',
-      price: 180.00,
-      discount: 18.00,
-      total: 162.00
-    },
-    {
-      id: 3,
-      name: 'ជាមួងលាតកជើង',
-      product_code: 'OC-10',
-      code: 'OC-10',
-      quantity: 1,
-      unit: 'ក្បិន',
-      price: 180.00,
-      discount: 18.00,
-      total: 162.00
-    }
-  ],
-  subtotal: 540.00,
-  itemDiscounts: 54.00,
-  globalDiscount: 0,
-  total: 486.00,
-  paid_usd: 486.00,
-  change_usd: 0,
-  balance: 0,
-  exchangeRate: 4050
-}
-
-const targetInvoice = ref<Awaited<ReturnType<typeof fetchSale>> | typeof sampleDemoInvoice | null>(null)
+const targetInvoice = ref<Awaited<ReturnType<typeof fetchSale>> | null>(null)
 const loading = ref(true)
 
 watch(() => [route.query.id, route.query.ref], async ([id, reference], _, onCleanup) => {
@@ -154,9 +98,7 @@ watch(() => [route.query.id, route.query.ref], async ([id, reference], _, onClea
   targetInvoice.value = null
   try {
     const key = String(reference || id || '')
-    if (['sample', 'demo', 'POS26/0030'].includes(key)) {
-      targetInvoice.value = sampleDemoInvoice
-    } else if (key) {
+    if (key) {
       const invoice = /^\d+$/.test(key) && !reference ? await fetchSale(key) : await lookupSale(key)
       if (!cancelled) targetInvoice.value = invoice
     }
@@ -194,22 +136,14 @@ const triggerPrint = () => {
 
 <style scoped>
 @media print {
-  @page {
-    size: 148mm 210mm portrait;
+  @page a5-invoice {
+    size: 148mm 210mm;
     margin: 4mm 6mm;
   }
 
-  body {
-    background: #FFFFFF !important;
-    color: #000000 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
-  header {
-    display: none !important;
+  .invoice-print-page {
+    page: a5-invoice;
+    print-color-adjust: exact;
   }
 }
 </style>

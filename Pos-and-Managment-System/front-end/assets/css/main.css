@@ -205,21 +205,16 @@
   }
 }
 
-/* ============================================================
-   STRICT PRINT ISOLATION RULES
-   Guarantees that screen UI, dialogs, modals, and overlays
-   are never printed, even if print is invoked from the parent window.
-   ============================================================ */
 @media print {
-  /* Hide all modal backdrops, dialogs, toolbars, and controls */
-  [role="dialog"],
-  [aria-modal="true"],
-  .fixed.inset-0,
-  header:not(.print\:block),
-  aside:not(.print\:block),
-  nav:not(.print\:block),
-  button:not(.print\:block),
-  input:not(.print\:block),
+  .workspace-layout :is(
+    [role="dialog"],
+    [aria-modal="true"],
+    .fixed.inset-0,
+    aside:not(.print\:block),
+    nav:not(.print\:block),
+    button:not(.print\:block),
+    input:not(.print\:block)
+  ),
   .print\:hidden {
     display: none !important;
     visibility: hidden !important;

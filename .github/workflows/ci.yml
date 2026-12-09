@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Pos-and-Managment-System/back-end
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pidan_ci
+          POSTGRES_PASSWORD: pidan_ci_local_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U pidan_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm test -- --runInBand
+      - run: npm run test:e2e
+        env:
+          DATABASE_HOST: 127.0.0.1
+          DATABASE_PORT: ${{ job.services.postgres.ports[5432] }}
+          DATABASE_USER: pidan_ci
+          DATABASE_PASSWORD: pidan_ci_local_only
+          DATABASE_NAME: postgres
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Pos-and-Managment-System/front-end
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: node --test tests/*.test.mjs
+      - run: npm run build
+      - name: Build the Compose production images
+        working-directory: Pos-and-Managment-System
+        env:
+          DATABASE_PASSWORD: pidan_ci_image_build_only
+        run: docker compose build
+      - name: Verify cashier and owner flows in Chromium
+        working-directory: Pos-and-Managment-System
+        env:
+          PIDAN_BROWSER_DIR: ${{ runner.temp }}/pidan-browser
+        run: |
+          npm install --prefix "$PIDAN_BROWSER_DIR" --no-save --ignore-scripts playwright-core@1.65.2
+          "$PIDAN_BROWSER_DIR/node_modules/.bin/playwright-core" install --with-deps chromium
+          node test/run-pos-browser-smoke.cjs

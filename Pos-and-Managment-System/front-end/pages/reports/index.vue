@@ -193,7 +193,7 @@ const isGenerating = ref(false)
 const downloadingId = ref(null)
 
 const reportLabels = {
-  sales: 'Sales & Invoices Summary',
+  sales: 'Sales & Refunds by Date',
   inventory: 'Fabric Inventory & Bolt Stock',
   adjustments: 'Stock Adjustment Audit Logs'
 }

@@ -1,12 +1,17 @@
+import { usePosSession } from './usePosSession'
+
 export interface ApiError {
   statusCode: number
   message: string
   errors?: Record<string, string[]>
+  sessionChanged?: boolean
 }
 
 export const useApi = () => {
   const config = useRuntimeConfig()
   const baseUrl = (config.public.apiBase as string) || 'http://localhost:4000/api/v1'
+  const router = useRouter()
+  const { sessionGeneration, clearSessionData } = usePosSession()
 
   const request = async <T>(
     path: string,
@@ -16,9 +21,17 @@ export const useApi = () => {
       headers?: Record<string, string>
     } = {}
   ): Promise<T> => {
+    const isPublicAuth = /^\/auth\/(login|register|logout)(?:$|\?)/.test(path)
+    const generation = sessionGeneration.value
+    const checkSession = () => {
+      if (!isPublicAuth && generation !== sessionGeneration.value) {
+        throw { statusCode: 401, message: 'The staff session changed.', sessionChanged: true } satisfies ApiError
+      }
+    }
     const res = await fetch(`${baseUrl}${path}`, {
       method: options.method || 'GET',
       credentials: 'include',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
         ...(options.headers || {})
@@ -26,7 +39,14 @@ export const useApi = () => {
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined
     })
 
+    checkSession()
     if (!res.ok) {
+      if (import.meta.client && res.status === 401 && !isPublicAuth) {
+        clearSessionData()
+        if (!router.currentRoute.value.path.startsWith('/auth/')) {
+          await router.replace('/auth/login')
+        }
+      }
       let errData: any = {}
       try {
         errData = await res.json()
@@ -44,10 +64,9 @@ export const useApi = () => {
     }
 
     const contentType = res.headers.get('content-type') || ''
-    if (contentType.includes('application/json')) {
-      return (await res.json()) as T
-    }
-    return (await res.text()) as unknown as T
+    const data = contentType.includes('application/json') ? await res.json() : await res.text()
+    checkSession()
+    return data as T
   }
 
   return {

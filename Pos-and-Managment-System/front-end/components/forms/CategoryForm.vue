@@ -49,16 +49,6 @@
             :options="statusOptions"
           />
         </div>
-        <div class="col-span-1 md:col-span-2">
-          <label class="block text-xs md:text-sm font-bold mb-2 text-stone-700 dark:text-stone-300">
-            {{ $t('form.description') }}
-          </label>
-          <textarea 
-            v-model="form.description" 
-            class="w-full px-4 py-2.5 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059] bg-white dark:bg-stone-800 text-xs md:text-sm transition h-24" 
-            placeholder="Brief description of this boutique category..."
-          ></textarea>
-        </div>
       </div>
 
       <div class="flex justify-end gap-3 mt-8 pt-6 border-t border-stone-100 dark:border-stone-800">
@@ -69,8 +59,8 @@
           {{ $t('actions.cancel') }}
         </NuxtLink>
         <button 
-          type="submit" 
-          class="bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
+          type="submit" :disabled="saving"
+          class="disabled:opacity-50 bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
         >
           {{ isEdit ? $t('actions.save_changes') : $t('actions.save') }}
         </button>
@@ -88,19 +78,18 @@ export interface CategoryFormData {
   code: string
   name: string
   parent_id: number | null
-  description: string
   status: 'Active' | 'Inactive'
 }
 
 const props = withDefaults(defineProps<{
   initialData?: Partial<CategoryFormData> & { id?: number }
   isEdit?: boolean
+  saving?: boolean
 }>(), {
   initialData: () => ({
     code: '',
     name: '',
     parent_id: null,
-    description: '',
     status: 'Active'
   }),
   isEdit: false
@@ -129,7 +118,6 @@ const form = ref<CategoryFormData>({
   code: props.initialData?.code || '',
   name: props.initialData?.name || '',
   parent_id: props.initialData?.parent_id ?? null,
-  description: props.initialData?.description || '',
   status: props.initialData?.status || 'Active'
 })
 
@@ -139,7 +127,6 @@ watch(() => props.initialData, (newVal) => {
       code: newVal.code || '',
       name: newVal.name || '',
       parent_id: newVal.parent_id ?? null,
-      description: newVal.description || '',
       status: newVal.status || 'Active'
     }
   }
@@ -155,8 +142,7 @@ const handleSubmit = () => {
   emit('submit', {
     ...form.value,
     name: form.value.name.trim(),
-    code: form.value.code.trim().toUpperCase(),
-    description: form.value.description.trim()
+    code: form.value.code.trim().toUpperCase()
   })
 }
 </script>

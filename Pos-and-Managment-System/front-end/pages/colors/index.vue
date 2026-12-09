@@ -154,8 +154,14 @@ const handleDeleteColor = async (color) => {
     "Delete Color Swatch"
   )
   if (result.isConfirmed) {
-    stateDeleteColor(color.id)
-    showAlert(`Color "${color.name}" deleted successfully!`, "Deleted", "success")
+    try {
+      await stateDeleteColor(color.id)
+      await showAlert(`Color "${color.name}" deleted successfully!`, "Deleted", "success")
+    } catch (error) {
+      if (error?.statusCode !== 401) {
+        await showAlert(error?.message || 'Try again.', 'Could Not Delete Color', 'error')
+      }
+    }
   }
 }
 </script>

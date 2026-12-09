@@ -20,7 +20,7 @@
         </div>
       </div>
       <NuxtLink 
-        v-if="currentProduct" 
+        v-if="currentProduct && canManageProducts"
         :to="'/inventory/edit?id=' + currentProduct.id" 
         class="bg-[#8B263E] hover:bg-[#721F32] text-white px-4 py-2 rounded-xl font-medium text-xs shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
       >
@@ -157,7 +157,8 @@ import { useRoute } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
 const route = useRoute()
-const { products, categories, units } = usePosState()
+const { products, categories, units, currentUser } = usePosState()
+const canManageProducts = computed(() => ['ADMIN', 'AUDITOR'].includes(currentUser.value?.role))
 
 const productId = computed(() => Number(route.query.id))
 

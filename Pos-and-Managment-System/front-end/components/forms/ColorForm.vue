@@ -38,16 +38,6 @@
             />
           </div>
         </div>
-        <div class="col-span-1 md:col-span-2">
-          <label class="block text-xs md:text-sm font-bold mb-2 text-stone-700 dark:text-stone-300">
-            {{ $t('form.description') }}
-          </label>
-          <textarea 
-            v-model="form.description" 
-            class="w-full px-4 py-2.5 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C5A059] bg-white dark:bg-stone-800 text-xs md:text-sm transition h-24" 
-            placeholder="Brief description of this dye or silk shade..."
-          ></textarea>
-        </div>
       </div>
 
       <div class="flex justify-end gap-3 mt-8 pt-6 border-t border-stone-100 dark:border-stone-800">
@@ -58,8 +48,8 @@
           {{ $t('actions.cancel') }}
         </NuxtLink>
         <button 
-          type="submit" 
-          class="bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
+          type="submit" :disabled="saving"
+          class="disabled:opacity-50 bg-[#7A1A24] hover:bg-[#94222E] text-white px-8 py-2.5 rounded-full font-bold text-xs md:text-sm shadow-md transition-all btn-press cursor-pointer"
         >
           {{ isEdit ? $t('actions.save_changes') : $t('actions.save') }}
         </button>
@@ -75,17 +65,16 @@ import { ref, watch } from 'vue'
 export interface ColorFormData {
   code: string
   name: string
-  description: string
 }
 
 const props = withDefaults(defineProps<{
   initialData?: Partial<ColorFormData> & { id?: number }
   isEdit?: boolean
+  saving?: boolean
 }>(), {
   initialData: () => ({
     code: '#7A1A24',
     name: '',
-    description: ''
   }),
   isEdit: false
 })
@@ -97,7 +86,6 @@ const emit = defineEmits<{
 const form = ref<ColorFormData>({
   code: props.initialData?.code || '#7A1A24',
   name: props.initialData?.name || '',
-  description: props.initialData?.description || ''
 })
 
 watch(() => props.initialData, (newVal) => {
@@ -105,7 +93,6 @@ watch(() => props.initialData, (newVal) => {
     form.value = {
       code: newVal.code || '#7A1A24',
       name: newVal.name || '',
-      description: newVal.description || ''
     }
   }
 }, { deep: true })

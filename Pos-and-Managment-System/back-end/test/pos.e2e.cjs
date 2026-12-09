@@ -1,23 +1,25 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { createServer } = require('node:net');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('pg');
+const { parse } = require('csv-parse/sync');
 require('dotenv').config({ quiet: true });
 
 test('checkout, concurrent returns, adjustment reversal, and report download', async (t) => {
   const database = 'pidan_e2e_' + randomUUID().replaceAll('-', '');
-  const postgres = new Client({
+  const connection = {
     host: process.env.DATABASE_HOST || 'localhost',
     port: Number(process.env.DATABASE_PORT || 5432),
     user: process.env.DATABASE_USER || 'pidan_pos',
     password: process.env.DATABASE_PASSWORD || 'pidan_pos_secret',
     database: process.env.DATABASE_NAME || 'postgres',
     connectionTimeoutMillis: 5000,
-  });
+  };
+  const postgres = new Client(connection);
   await postgres.connect();
   let api;
   let created = false;
@@ -51,6 +53,25 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
     ['dist/database/create-admin.js'],
   ]) execFileSync(process.execPath, args, { env, timeout: 30000 });
 
+  const migrationCli = 'node_modules/typeorm/cli.js';
+  const dataSource = 'dist/database/data-source.js';
+  const migrate = (command) => execFileSync(process.execPath, [migrationCli, command, '-d', dataSource], { env, timeout: 30000 });
+  const legacyToken = randomUUID();
+  const legacyFixture = new Client({ ...connection, database });
+  await legacyFixture.connect();
+  try {
+    // Recreate just the legacy session schema in the disposable database.
+    await legacyFixture.query('ALTER TABLE user_sessions ALTER COLUMN id TYPE uuid USING id::uuid');
+    await legacyFixture.query('DELETE FROM migrations WHERE name = $1', ['HashSessionTokens1700000000004']);
+    await legacyFixture.query(`
+      INSERT INTO user_sessions (id, user_id, expires_at)
+      SELECT $1, id, now() + interval '1 hour' FROM users WHERE username = $2
+    `, [legacyToken, env.ADMIN_USERNAME]);
+  } finally {
+    await legacyFixture.end();
+  }
+  migrate('migration:run');
+
   api = spawn(process.execPath, ['dist/main.js'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
   const base = `http://127.0.0.1:${port}/api/v1`;
   let cookie;
@@ -74,10 +95,18 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   }
   assert.ok(health?.ok, 'API did not become healthy');
   assert.equal((await read(health)).status, 'ok');
+  const legacyHeaders = { Cookie: `${env.SESSION_COOKIE_NAME || 'pidan_session'}=${legacyToken}` };
+  assert.equal((await read(request('/auth/me', 'GET', undefined, legacyHeaders))).user.username, env.ADMIN_USERNAME);
+  await read(request('/auth/logout', 'POST', undefined, legacyHeaders));
+  assert.equal((await request('/auth/me', 'GET', undefined, legacyHeaders)).status, 401);
   const login = await request('/auth/login', 'POST', { username: env.ADMIN_USERNAME, password });
   await read(login);
   cookie = login.headers.get('set-cookie').split(';')[0];
   assert.equal((await read(request('/auth/me'))).user.username, env.ADMIN_USERNAME);
+  const registration = await read(request('/auth/register', 'POST', {
+    name: 'Pending staff', username: 'pending_staff', email: 'pending-staff@example.com', password,
+  }));
+  assert.equal(registration.status_id, 2);
 
   const product = await read(request('/products', 'POST', {
     code: 'TEST-SILK', name: 'Test silk', price: 45, stock: 10, unit: 'm',
@@ -85,15 +114,36 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const stock = async () => (await read(request('/products'))).find(item => item.id === product.id).stock;
   const payload = {
     items: [{ product_id: product.id, quantity: 1.5 }],
+    customer_name: '+855 Test Customer',
     payment_method: 'cash', cash_tendered_usd: 70, exchange_rate: 4100,
   };
+  assert.equal((await request('/sales', 'POST', {
+    ...payload, items: [{ ...payload.items[0], discount: 101 }],
+  })).status, 400);
+  assert.equal((await request('/sales', 'POST', {
+    ...payload, global_discount: 101,
+  })).status, 400);
+  assert.equal((await request('/sales', 'POST', { ...payload, exchange_rate: 1 })).status, 400);
+  assert.equal((await request('/sales', 'POST', { ...payload, exchange_rate: 5001 })).status, 400);
+  assert.equal((await request('/sales', 'POST', {
+    ...payload, items: [{ product_id: product.id, quantity: 1e-7 }],
+  })).status, 400);
   const headers = { 'Idempotency-Key': randomUUID() };
-  const sale = await read(request('/sales', 'POST', payload, headers));
+  const [sale, retry] = await Promise.all([
+    read(request('/sales', 'POST', payload, headers)),
+    read(request('/sales', 'POST', payload, headers)),
+  ]);
+  assert.equal(retry.id, sale.id);
+  assert.equal(sale.idempotency_key, headers['Idempotency-Key']);
   assert.equal((await read(request('/sales', 'POST', payload, headers))).id, sale.id);
   assert.equal(sale.total, 67.50);
   assert.equal(sale.totalKHR, 276750);
   assert.equal(sale.change_usd, 2.50);
   assert.equal((await read(request('/sales'))).length, 1);
+  assert.equal(await stock(), 8.5);
+  await read(request(`/products/${product.id}`, 'PUT', {
+    code: product.code, name: 'Renamed silk', price: 45, stock: product.stock,
+  }));
   assert.equal(await stock(), 8.5);
   const invoice = await read(request(`/sales/${sale.id}`));
   const returnPath = `/sales/${sale.id}/returns`;
@@ -120,6 +170,10 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const groups = await read(request('/groups'));
   const cashierGroup = groups.find(group => group.code === 'CASHIER');
   const auditorGroup = groups.find(group => group.code === 'AUDITOR');
+  assert.equal((await request(`/groups/${cashierGroup.id}`, 'DELETE')).status, 409);
+  const unusedGroup = await read(request('/groups', 'POST', { name: 'Unused test role' }));
+  await read(request(`/groups/${unusedGroup.id}`, 'DELETE'));
+  assert.ok(!(await read(request('/groups'))).some(group => group.id === unusedGroup.id));
   const staff = await read(request('/users', 'POST', {
     group_id: cashierGroup.id, name: 'Test cashier', username: 'test_cashier',
     email: 'test-cashier@example.com', password,
@@ -127,11 +181,160 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const staffLogin = await request('/auth/login', 'POST', { username: staff.username, password });
   await read(staffLogin);
   const staffCookie = staffLogin.headers.get('set-cookie').split(';')[0];
+  const otherCashierSale = await read(request('/sales', 'POST', payload, { ...headers, Cookie: staffCookie }));
+  assert.notEqual(otherCashierSale.id, sale.id);
+  assert.equal((await read(request('/sales', 'POST', payload, { ...headers, Cookie: staffCookie }))).id, otherCashierSale.id);
   const updatedStaff = await read(request(`/users/${staff.id}`, 'PUT', { group_id: auditorGroup.id }));
   assert.equal(updatedStaff.role, 'AUDITOR');
   assert.equal((await request('/auth/me', 'GET', undefined, { Cookie: staffCookie })).status, 401);
   const freshLogin = await read(request('/auth/login', 'POST', { username: staff.username, password }));
   assert.equal(freshLogin.user.role, 'AUDITOR');
+
+  // Exercise upgrading a database whose last invoice came from the old numbering scheme.
+  const fixtures = new Client({ ...connection, database });
+  await fixtures.connect();
+  try {
+    const { rows } = await fixtures.query(
+      'SELECT s.id FROM user_sessions s JOIN users u ON s.user_id = u.id WHERE u.username = $1',
+      [env.ADMIN_USERNAME],
+    );
+    const token = cookie.slice(cookie.indexOf('=') + 1);
+    assert.equal(rows[0].id, createHash('sha256').update(token).digest('hex'));
+    assert.notEqual(rows[0].id, token);
+    const movements = await fixtures.query(
+      'SELECT movement_type, SUM(quantity) AS quantity FROM stock_movements WHERE product_id = $1 GROUP BY movement_type',
+      [product.id],
+    );
+    const moved = Object.fromEntries(movements.rows.map(row => [row.movement_type, Number(row.quantity)]));
+    assert.equal(moved.sale, -3);
+    assert.equal(moved.return, 1.5);
+    assert.equal(moved.adjustment_addition + moved.adjustment_reversal, 0);
+    await fixtures.query('UPDATE sales SET reference_no = $1, created_at = $2 WHERE id = $3', [
+      'PK-90000', '2024-12-07T18:00:00Z', sale.id,
+    ]);
+    await fixtures.query('UPDATE sale_returns SET created_at = $1 WHERE sale_id = $2', [
+      '2024-12-08T18:00:00Z', sale.id,
+    ]);
+    await fixtures.query(`
+      CREATE FUNCTION reject_test_import() RETURNS trigger LANGUAGE plpgsql AS $fn$
+      BEGIN
+        IF NEW.code = 'TEST-REJECT-IMPORT' THEN RAISE EXCEPTION 'forced test failure'; END IF;
+        RETURN NEW;
+      END $fn$;
+      CREATE TRIGGER reject_test_import BEFORE INSERT ON products
+        FOR EACH ROW EXECUTE FUNCTION reject_test_import();
+    `);
+    await fixtures.query("DELETE FROM migrations WHERE name = 'CreateSalesReferenceSequence1700000000002'");
+    await fixtures.query('DROP SEQUENCE sales_reference_seq');
+  } finally {
+    await fixtures.end();
+  }
+  migrate('migration:run');
+
+  const localDay = 'from=2024-12-08&to=2024-12-08';
+  assert.equal((await read(request(`/sales?${localDay}`)))[0].reference_no, 'PK-90000');
+  const localExport = await read(request(`/reports/export/sales?${localDay}`, 'POST'));
+  assert.ok(localExport.csv_content.includes('PK-90000'));
+  assert.ok(localExport.csv_content.includes(`"'+855 Test Customer"`));
+  const dashboardSaleDay = await read(request(`/reports/dashboard?${localDay}`));
+  assert.equal(dashboardSaleDay.revenue, 67.50);
+  assert.equal(dashboardSaleDay.refunds, 0);
+  const dashboardRefundDay = await read(request('/reports/dashboard?from=2024-12-09&to=2024-12-09'));
+  assert.equal(dashboardRefundDay.refunds, 67.50);
+  const refundExport = await read(request('/reports/export/sales?from=2024-12-09&to=2024-12-09', 'POST'));
+  const refundRows = parse(refundExport.csv_content, { columns: true });
+  assert.equal(refundRows.length, 2);
+  assert.ok(refundRows.every(row => row.Event === 'Refund'));
+  assert.equal(refundRows.reduce((sum, row) => sum + Number(row['Refunded USD']), 0), dashboardRefundDay.refunds);
+
+  const stockBeforeImport = await stock();
+  await read(request('/products/import/apply', 'POST', { csv: 'code,name,price\nTEST-SILK,"Silk, Blue",45' }));
+  const imported = await read(request(`/products/${product.id}`));
+  assert.equal(imported.name, 'Silk, Blue');
+  assert.equal(imported.stock, stockBeforeImport);
+  const failedImport = await request('/products/import/apply', 'POST', {
+    csv: 'code,name,price\nTEST-IMPORT-FIRST,First,1\nTEST-REJECT-IMPORT,Second,1',
+  });
+  assert.equal(failedImport.ok, false);
+  assert.ok(!(await read(request('/products'))).some(item => item.code === 'TEST-IMPORT-FIRST'));
+
+  const products = await Promise.all(['A', 'B', 'C'].map(suffix => read(request('/products', 'POST', {
+    code: `TEST-CHECKOUT-${suffix}`, name: 'Test fabric', price: 10, stock: 2, unit: 'm',
+  }))));
+  const concurrentSales = await Promise.all(products.map(item => read(request('/sales', 'POST', {
+    items: [{ product_id: item.id, quantity: 1 }], payment_method: 'cash',
+  }))));
+  assert.deepEqual(
+    concurrentSales.map(order => order.reference_no).sort(),
+    ['PK-90001', 'PK-90002', 'PK-90003'],
+  );
+  const simultaneousAdjustments = await Promise.all(products.map(item => read(request('/adjustments', 'POST', {
+    product_id: item.id, type: 'addition', quantity: 0.0001,
+  }))));
+  assert.equal(new Set(simultaneousAdjustments.map(adjustment => adjustment.reference_no)).size, 3);
+  assert.ok(simultaneousAdjustments.every(adjustment => adjustment.quantity === 0.0001));
+
+  const smallProducts = await Promise.all([1, 2, 3].map(number => read(request('/products', 'POST', {
+    code: `ROUNDING-${number}`, name: 'Rounding fixture', price: 0.335, stock: 2,
+  }))));
+  const roundingSale = await read(request('/sales', 'POST', {
+    items: smallProducts.map(item => ({ product_id: item.id, quantity: 1 })),
+  }));
+  const roundingReturn = await read(request(`/sales/${roundingSale.id}/returns`, 'POST', {
+    items: roundingSale.items.map(item => ({ sale_line_id: item.saleLineId, quantity: 1 })),
+  }));
+  assert.equal(roundingSale.total, 1.01);
+  assert.equal(roundingReturn.total_refund, roundingSale.total);
+
+  const penny = await read(request('/products', 'POST', { code: 'PENNY', name: 'Penny fixture', price: 0.01, stock: 2 }));
+  const discountedSale = await read(request('/sales', 'POST', {
+    items: [{ product_id: penny.id, quantity: 1 }, { product_id: penny.id, quantity: 1 }],
+    global_discount: 50,
+  }));
+  assert.equal(discountedSale.total, 0.01);
+  discountedSale.items.forEach(item => assert.equal(item.net_line_total, 0.01 - item.order_discount_allocated));
+
+  const remnant = await read(request('/products', 'POST', { code: 'REMNANT', name: 'Remnant', price: 0.005, stock: 6 }));
+  const remnantSale = await read(request('/sales', 'POST', { items: [{ product_id: remnant.id, quantity: 6 }] }));
+  const remnantPath = `/sales/${remnantSale.id}/returns`;
+  const remnantLine = { sale_line_id: remnantSale.items[0].saleLineId, quantity: 1 };
+  assert.equal((await request(remnantPath, 'POST', { items: [remnantLine, remnantLine] })).status, 400);
+  for (let index = 0; index < 6; index++) {
+    const result = await read(request(remnantPath, 'POST', { items: [remnantLine] }));
+    assert.ok(result.total_refund >= 0);
+    assert.ok(result.sale.returned_total <= remnantSale.total);
+  }
+  assert.equal((await read(request(`/sales/${remnantSale.id}`))).returned_total, remnantSale.total);
+  assert.equal((await read(request(`/products/${remnant.id}`))).stock, 6);
+
+  const changedPrice = await request('/sales', 'POST', {
+    items: [{ product_id: smallProducts[0].id, quantity: 1 }],
+    payment_method: 'khqr', khqr_confirmed: true, expected_total_usd: 0.30,
+  });
+  assert.equal(changedPrice.status, 409);
+  assert.equal((await read(request(`/products/${smallProducts[0].id}`))).stock, 2);
+  const khqrKey = { 'Idempotency-Key': randomUUID() };
+  const confirmedPayment = {
+    items: [{ product_id: smallProducts[0].id, quantity: 1 }], payment_method: 'khqr', khqr_confirmed: true,
+  };
+  const khqr = await read(request('/sales', 'POST', { ...confirmedPayment, expected_total_usd: 0.34 }, khqrKey));
+  assert.equal(khqr.amount_paid, 0.34);
+  assert.equal(khqr.khqr_confirmed, true);
+  assert.equal((await read(request('/sales', 'POST', confirmedPayment, khqrKey))).id, khqr.id);
+
+  const service = await read(request('/products', 'POST', { code: 'TAILORING', name: 'Tailoring', price: 25, is_service: 1 }));
+  const tailoring = await read(request('/sales', 'POST', {
+    items: [{ product_id: service.id, quantity: 1 }],
+    order_type: 'tailoring', payment_method: 'cash', cash_tendered_usd: 25,
+  }));
+  assert.equal(tailoring.fulfillment_status, 'pending');
+  const handedOver = await read(request(`/sales/${tailoring.id}/fulfillment`, 'PATCH', {
+    fulfillment_status: 'delivered',
+  }));
+  assert.equal(handedOver.amount_paid, tailoring.amount_paid);
+  assert.equal(handedOver.fulfillment_status, 'delivered');
+  assert.equal((await read(request(`/products/${service.id}`))).stock, 0);
+  assert.equal((await request('/sales?from=not-a-date')).status, 400);
 
   await read(request('/auth/logout', 'POST'));
   assert.equal((await request('/auth/me')).status, 401);

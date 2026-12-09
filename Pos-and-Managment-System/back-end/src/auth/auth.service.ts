@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
-import { randomUUID } from 'crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { User } from '../users/entities/user.entity';
 import { UserGroup } from '../users/entities/user-group.entity';
 import { UserSession } from './entities/user-session.entity';
@@ -124,8 +124,9 @@ export class AuthService {
 
     const ttlHours = Number(process.env.SESSION_TTL_HOURS || 24);
     const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
+    const token = randomBytes(32).toString('hex');
     const session = this.sessionRepo.create({
-      id: randomUUID(),
+      id: this.hashSessionToken(token),
       userId: user.id,
       expiresAt,
     });
@@ -139,7 +140,7 @@ export class AuthService {
     });
 
     return {
-      token: session.id,
+      token,
       expiresAt,
       user: this.sanitizeUser(user),
     };
@@ -147,7 +148,7 @@ export class AuthService {
 
   async logout(token?: string) {
     if (token) {
-      await this.sessionRepo.delete({ id: token });
+      await this.sessionRepo.delete({ id: this.hashSessionToken(token) });
     }
     return { success: true };
   }
@@ -155,15 +156,19 @@ export class AuthService {
   async validateSession(token: string): Promise<User | null> {
     if (!token) return null;
     const session = await this.sessionRepo.findOne({
-      where: { id: token },
+      where: { id: this.hashSessionToken(token) },
       relations: ['user', 'user.group'],
     });
     if (!session) return null;
     if (session.expiresAt.getTime() < Date.now() || session.user.statusId !== 1 || session.user.group?.status !== 1) {
-      await this.sessionRepo.delete({ id: token });
+      await this.sessionRepo.delete({ id: session.id });
       return null;
     }
     return session.user;
+  }
+
+  private hashSessionToken(token: string) {
+    return createHash('sha256').update(token).digest('hex');
   }
 
   sanitizeUser(user: User) {

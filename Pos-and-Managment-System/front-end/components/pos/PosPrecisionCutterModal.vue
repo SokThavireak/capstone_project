@@ -19,7 +19,10 @@
           <div>
             <div class="text-[10px] font-mono font-bold text-atelier-gold uppercase">{{ item.code }}</div>
             <h3 id="precisionModalHeading" class="font-serif font-bold text-sm leading-tight">{{ item.name }}</h3>
-            <p class="text-[10px] text-stone-400 font-mono">${{ (item.price || 0).toFixed(2) }} / {{ item.unit }} • {{ item.stock }} {{ item.unit }} in stock</p>
+            <p class="text-[10px] text-stone-400 font-mono">
+              ${{ (item.price || 0).toFixed(2) }} / {{ item.unit }}
+              <template v-if="availableStock !== null"> • {{ availableStock }} {{ item.unit }} available</template>
+            </p>
           </div>
         </div>
         <button 
@@ -48,7 +51,7 @@
             <span class="font-bold text-lg text-stone-500">{{ item.unit }}</span>
           </div>
           <div class="text-xs font-mono text-stone-500 mt-1">
-            Subtotal: <span class="font-bold text-stone-900 dark:text-stone-100">${{ (cutLength * (item.price || 0)).toFixed(2) }}</span> (៛{{ formatKHR(Math.round(cutLength * (item.price || 0) * exchangeRate)) }})
+            Subtotal: <span class="font-bold text-stone-900 dark:text-stone-100">${{ totals.total.toFixed(2) }}</span> (៛{{ formatKHR(totals.totalKHR) }})
           </div>
         </div>
 
@@ -60,13 +63,14 @@
               type="button"
               v-for="preset in [0.5, 1, 1.25, 1.5, 2, 2.5, 3, 5]" 
               :key="preset"
+              :disabled="availableStock !== null && preset > availableStock"
               @click="cutLength = preset"
               :class="cutLength === preset 
                 ? 'bg-atelier-gold text-stone-950 font-bold border-atelier-gold shadow-xs' 
                 : 'bg-stone-50 dark:bg-atelier-dark text-stone-700 dark:text-stone-300 border-atelier-border dark:border-atelier-borderDark hover:border-atelier-gold'"
-              class="py-2 rounded-xl border text-xs transition cursor-pointer font-mono"
+              class="py-2 rounded-xl border text-xs transition cursor-pointer font-mono disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {{ preset }}m
+              {{ preset }}{{ item.unit }}
             </button>
           </div>
         </div>
@@ -75,10 +79,13 @@
         <div class="flex items-center justify-between pt-2">
           <span class="text-xs font-bold text-stone-500">Fine Tune:</span>
           <div class="flex items-center gap-1.5 font-mono">
-            <button type="button" @click="cutLength = Math.max(0.1, Math.round((cutLength - 0.25) * 100) / 100)" class="px-2 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-bold hover:bg-stone-200 cursor-pointer">-0.25</button>
-            <button type="button" @click="cutLength = Math.max(0.1, Math.round((cutLength - 0.1) * 100) / 100)" class="px-2 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-bold hover:bg-stone-200 cursor-pointer">-0.1</button>
-            <button type="button" @click="cutLength = Math.round((cutLength + 0.1) * 100) / 100" class="px-2 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-bold hover:bg-stone-200 cursor-pointer">+0.1</button>
-            <button type="button" @click="cutLength = Math.round((cutLength + 0.25) * 100) / 100" class="px-2 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-bold hover:bg-stone-200 cursor-pointer">+0.25</button>
+            <button
+              v-for="step in [-0.25, -0.1, 0.1, 0.25]"
+              :key="step"
+              type="button"
+              @click="changeLength(step)"
+              class="px-2 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 text-xs font-bold hover:bg-stone-200 cursor-pointer"
+            >{{ step > 0 ? '+' : '' }}{{ step }}</button>
           </div>
         </div>
       </div>
@@ -90,8 +97,9 @@
         </button>
         <button 
           type="button"
+          :disabled="!canAdd"
           @click="confirmCut"
-          class="flex-1 py-2.5 px-4 rounded-xl bg-atelier-red hover:bg-atelier-redDark text-white font-bold text-xs transition cursor-pointer shadow-sm btn-press"
+          class="flex-1 py-2.5 px-4 rounded-xl bg-atelier-red hover:bg-atelier-redDark text-white font-bold text-xs transition cursor-pointer shadow-sm btn-press disabled:opacity-40 disabled:cursor-not-allowed"
         >
           Add {{ cutLength }} {{ item.unit }} to Order
         </button>
@@ -102,11 +110,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import Decimal from 'decimal.js'
+import { checkoutTotals } from '~/utils/saleWorkflow'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
   item: any
+  availableStock: number | null
   exchangeRate?: number
 }>(), {
   exchangeRate: 4100
@@ -118,12 +129,20 @@ const emit = defineEmits<{
 }>()
 
 const cutLength = ref(1.0)
+const totals = computed(() => checkoutTotals(
+  [{ price: props.item?.price ?? 0, quantity: cutLength.value }], 0, 'percent', props.exchangeRate
+))
+const canAdd = computed(() => cutLength.value > 0 &&
+  (props.availableStock === null || cutLength.value <= props.availableStock))
 
-watch(() => props.item, (newItem) => {
-  if (newItem) {
-    cutLength.value = 1.0
-  }
+watch(() => props.modelValue, (open) => {
+  if (open) cutLength.value = Math.min(1, props.availableStock ?? 1)
 })
+
+const changeLength = (step: number) => {
+  const quantity = Decimal.max('0.0001', new Decimal(cutLength.value).plus(step))
+  cutLength.value = props.availableStock === null ? quantity.toNumber() : Decimal.min(quantity, props.availableStock).toNumber()
+}
 
 const formatKHR = (val: number) => {
   return new Intl.NumberFormat('km-KH').format(val || 0)
@@ -134,7 +153,7 @@ const close = () => {
 }
 
 const confirmCut = () => {
-  if (!props.item) return
+  if (!props.item || !canAdd.value) return
   emit('confirm', props.item, cutLength.value)
   close()
 }

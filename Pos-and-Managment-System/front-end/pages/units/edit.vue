@@ -34,7 +34,7 @@
       <FormsUnitForm 
         :initial-data="initialData" 
         :is-edit="true" 
-        :current-id="unitId"
+        :saving="saving"
         @submit="handleUpdate" 
       />
     </div>
@@ -57,7 +57,8 @@ const unitNotFound = ref(false)
 const initialData = ref({
   name: '',
   code: '',
-  base_unit: null
+  base_unit: null,
+  conversion_factor: 1
 })
 
 onMounted(() => {
@@ -68,22 +69,32 @@ onMounted(() => {
   const found = units.value.find(u => u.id === unitId.value)
   if (found) {
     initialData.value = {
+      id: found.id,
       name: found.name,
       code: found.code,
-      base_unit: found.base_unit || null
+      base_unit: found.base_unit ?? null,
+      conversion_factor: found.conversion_factor ?? 1
     }
   } else {
     unitNotFound.value = true
   }
 })
 
-const handleUpdate = (data) => {
-  const success = updateUnit(unitId.value, data)
-  if (success) {
-    showAlert(`Unit "${data.name}" updated successfully!`, "Updated", "success")
-    router.push('/units')
-  } else {
-    showAlert("Could not update unit. The record may no longer exist.", "Error", "error")
+const saving = ref(false)
+
+const handleUpdate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await updateUnit(unitId.value, data)
+    await router.push('/units')
+    await showAlert(`Measurement Unit "${data.name}" updated successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Update Measurement Unit', 'error')
+    }
+  } finally {
+    saving.value = false
   }
 }
 </script>

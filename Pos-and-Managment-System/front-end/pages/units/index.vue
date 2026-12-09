@@ -89,7 +89,7 @@
               </td>
               <td class="py-3.5 px-5">
                 <span v-if="unit.base_unit" class="text-xs font-mono bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 px-2.5 py-1 rounded-full border border-stone-200 dark:border-stone-700">
-                  1 {{ unit.code }} = {{ unit.operator_value }} {{ getBaseUnitName(unit.base_unit) }}
+                  1 {{ unit.code }} = {{ unit.conversion_factor }} {{ getBaseUnitName(unit.base_unit) }}
                 </span>
                 <span v-else class="text-[10px] font-bold text-stone-400 uppercase tracking-widest">- Fundamental Unit -</span>
               </td>
@@ -153,8 +153,14 @@ const handleDeleteUnit = async (unit) => {
     "Delete Measurement Unit"
   )
   if (result.isConfirmed) {
-    stateDeleteUnit(unit.id)
-    showAlert(`Unit "${unit.name}" deleted successfully!`, "Deleted", "success")
+    try {
+      await stateDeleteUnit(unit.id)
+      await showAlert(`Unit "${unit.name}" deleted successfully!`, "Deleted", "success")
+    } catch (error) {
+      if (error?.statusCode !== 401) {
+        await showAlert(error?.message || 'Try again.', 'Could Not Delete Measurement Unit', 'error')
+      }
+    }
   }
 }
 </script>

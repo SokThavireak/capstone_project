@@ -1,6 +1,6 @@
 <template>
   <div
-    class="h-screen w-screen print:h-auto print:w-auto flex print:block bg-[#F6F3EE] dark:bg-[#121013] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-300 overflow-hidden print:overflow-visible relative"
+    class="workspace-layout h-screen w-screen print:h-auto print:w-auto flex print:block bg-[#F6F3EE] dark:bg-[#121013] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-300 overflow-hidden print:overflow-visible relative"
   >
     <AppSidebar v-model:isOpen="isSidebarOpen" />
 
@@ -73,89 +73,6 @@
                 <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
               </svg>
             </button>
-          </div>
-
-          <!-- NOTIFICATION BELL & CUSTOM ANIMATED POPOVER -->
-          <div class="relative header-dropdown-container">
-            <button
-              type="button"
-              @click.stop="toggleNotifications"
-              :class="isNotificationOpen ? 'ring-2 ring-[#C5A059]' : ''"
-              class="relative w-10 h-10 rounded-full bg-white dark:bg-[#1C181C] border border-stone-200/80 dark:border-stone-800 shadow-xs flex items-center justify-center text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white transition-all btn-press cursor-pointer"
-              aria-label="Notifications"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-              </svg>
-              <!-- Unread Notification Indicator -->
-              <span v-if="unreadCount > 0" class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#7A1A24] ring-2 ring-white dark:ring-[#1C181C]"></span>
-            </button>
-
-            <!-- Notification Popover Tray -->
-            <Transition name="dropdown-pop">
-              <div
-                v-if="isNotificationOpen"
-                class="absolute right-0 mt-2 w-80 sm:w-88 bg-white dark:bg-[#1C181C] border border-stone-200/90 dark:border-stone-800 rounded-2xl shadow-2xl z-50 overflow-hidden text-stone-800 dark:text-stone-100"
-              >
-                <div class="px-4 py-3 border-b border-stone-100 dark:border-stone-800/80 flex items-center justify-between bg-stone-50/50 dark:bg-stone-900/30">
-                  <div class="flex items-center gap-2">
-                    <span class="font-bold text-xs uppercase tracking-wider text-stone-900 dark:text-white">Notifications</span>
-                    <span v-if="unreadCount > 0" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#7A1A24] text-white">
-                      {{ unreadCount }}
-                    </span>
-                  </div>
-                  <button
-                    v-if="unreadCount > 0"
-                    type="button"
-                    @click="markAllNotificationsRead"
-                    class="text-[11px] font-semibold text-[#C5A059] hover:text-[#9C7A35] transition cursor-pointer"
-                  >
-                    Mark all read
-                  </button>
-                </div>
-
-                <div class="max-h-72 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800/50">
-                  <div
-                    v-for="item in notifications"
-                    :key="item.id"
-                    class="p-3.5 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition cursor-pointer flex gap-3 items-start"
-                    @click="item.unread = false"
-                  >
-                    <div
-                      :class="[
-                        'w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-xs shadow-xs',
-                        item.type === 'alert' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400' : (item.type === 'sale' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-blue-500/10 text-blue-600 dark:text-blue-400')
-                      ]"
-                    >
-                      <span v-if="item.type === 'alert'">⚠️</span>
-                      <span v-else-if="item.type === 'sale'">💳</span>
-                      <span v-else>🧵</span>
-                    </div>
-                    <div class="flex-1 min-w-0">
-                      <div class="flex items-center justify-between gap-1">
-                        <h4 class="text-xs font-bold text-stone-900 dark:text-white truncate">{{ item.title }}</h4>
-                        <span class="text-[10px] text-stone-400 font-mono flex-shrink-0">{{ item.time }}</span>
-                      </div>
-                      <p class="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 line-clamp-2 leading-relaxed">
-                        {{ item.message }}
-                      </p>
-                    </div>
-                    <span v-if="item.unread" class="w-1.5 h-1.5 rounded-full bg-[#7A1A24] flex-shrink-0 mt-1.5"></span>
-                  </div>
-                </div>
-
-                <div class="p-2 border-t border-stone-100 dark:border-stone-800/80 bg-stone-50/50 dark:bg-stone-900/30 text-center">
-                  <NuxtLink
-                    to="/activity-logs"
-                    @click="isNotificationOpen = false"
-                    class="text-xs font-bold text-stone-700 dark:text-stone-300 hover:text-[#C5A059] dark:hover:text-[#E6C98A] transition inline-flex items-center gap-1.5"
-                  >
-                    <span>View all activity logs</span>
-                    <span>→</span>
-                  </NuxtLink>
-                </div>
-              </div>
-            </Transition>
           </div>
 
           <!-- DARK / LIGHT MODE SWITCH -->
@@ -257,7 +174,7 @@
           </div>
 
           <!-- USER PROFILE PILL & ANIMATED DROPDOWN -->
-          <div class="relative header-dropdown-container">
+          <div v-if="currentUser" class="relative header-dropdown-container">
             <button
               type="button"
               @click.stop="toggleProfile"
@@ -266,15 +183,15 @@
             >
               <!-- User Avatar -->
               <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-[#7A1A24] to-[#C5A059] flex items-center justify-center text-white font-bold text-xs shadow-xs">
-                AD
+                {{ staffInitials }}
               </div>
               <!-- Name & Role -->
               <div class="hidden sm:flex flex-col text-left pr-1">
                 <span class="text-xs font-bold text-stone-900 dark:text-stone-100 leading-tight">
-                  Admin User
+                  {{ currentUser.name }}
                 </span>
                 <span class="text-[10px] text-stone-400 font-medium leading-none mt-0.5">
-                  Boutique Cashier
+                  {{ staffRole }}
                 </span>
               </div>
               <!-- Dropdown Chevron -->
@@ -301,16 +218,16 @@
                 <div class="p-3 bg-stone-50 dark:bg-stone-900/60 rounded-xl mb-1 border border-stone-100 dark:border-stone-800/70">
                   <div class="flex items-center gap-2.5">
                     <div class="w-9 h-9 rounded-full bg-gradient-to-tr from-[#7A1A24] to-[#C5A059] flex items-center justify-center text-white font-bold text-xs shadow-xs flex-shrink-0">
-                      AD
+                      {{ staffInitials }}
                     </div>
                     <div class="min-w-0">
-                      <h4 class="text-xs font-bold text-stone-900 dark:text-white truncate">Admin User</h4>
+                      <h4 class="text-xs font-bold text-stone-900 dark:text-white truncate">{{ currentUser.name }}</h4>
                       <p class="text-[10px] text-stone-400 truncate">{{ currentUser?.email }}</p>
                     </div>
                   </div>
                   <div class="mt-2 flex items-center justify-between">
                     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#7A1A24]/10 dark:bg-[#7A1A24]/30 text-[#7A1A24] dark:text-[#E6C98A] border border-[#7A1A24]/20">
-                      Super Administrator
+                      {{ staffRole }}
                     </span>
                     <span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
                       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Online
@@ -337,6 +254,7 @@
                     <span>Inventory Catalog</span>
                   </NuxtLink>
                   <NuxtLink
+                    v-if="currentUser.role === 'ADMIN'"
                     to="/activity-logs"
                     @click="isProfileOpen = false"
                     class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-stone-100 dark:hover:bg-stone-800/70 font-semibold text-stone-700 dark:text-stone-200 transition"
@@ -345,6 +263,7 @@
                     <span>Audit & Activity Logs</span>
                   </NuxtLink>
                   <NuxtLink
+                    v-if="currentUser.role === 'ADMIN'"
                     to="/users"
                     @click="isProfileOpen = false"
                     class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-stone-100 dark:hover:bg-stone-800/70 font-semibold text-stone-700 dark:text-stone-200 transition"
@@ -379,7 +298,7 @@
           <p>{{ workspaceError }}</p>
           <button type="button" class="mt-2 underline" @click="loadWorkspace">Retry</button>
         </div>
-        <div v-else-if="!workspaceReady || loadingStaff" role="status" class="p-6">Loading store data?</div>
+        <div v-else-if="!workspaceReady || !currentUser || loadingStaff" role="status" class="p-6">Loading store data?</div>
         <div v-else-if="accessDenied" role="alert" class="p-6">Your staff role cannot open this page.</div>
         <slot v-else />
       </div>
@@ -393,6 +312,9 @@ import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 const route = useRoute()
 const router = useRouter()
 const { fetchMe, refreshCatalog, refreshSales, refreshAdjustments, refreshUsers, logout, currentUser } = usePosState()
+const staffInitials = computed(() => currentUser.value?.name.trim().split(/\s+/)
+  .slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase())
+const staffRole = computed(() => currentUser.value?.group_name || currentUser.value?.role)
 const workspaceReady = ref(false)
 const workspaceError = ref('')
 const loadingStaff = ref(false)
@@ -401,16 +323,14 @@ const accessDenied = computed(() =>
   (isAdminPage(route.path) && currentUser.value?.role !== 'ADMIN')
   || (route.path === '/pos' && currentUser.value?.role === 'AUDITOR')
   || (route.path === '/adjustments/add' && currentUser.value?.role === 'CASHIER')
+  || (/^\/inventory\/(add|edit)\/?$/.test(route.path) && currentUser.value?.role === 'CASHIER')
 )
 
 async function loadWorkspace() {
   workspaceError.value = ''
   try {
     const user = await fetchMe()
-    if (!user) {
-      await router.replace('/auth/login')
-      return
-    }
+    if (!user) return
     await Promise.all([refreshCatalog(), refreshSales(), refreshAdjustments()])
     if (user.role === 'ADMIN' && /^\/(users|groups)(\/|$)/.test(route.path)) await refreshUsers()
     workspaceReady.value = true
@@ -439,25 +359,16 @@ const isPosPage = computed(() => route.path === '/pos')
 const contentArea = ref<HTMLElement | null>(null)
 
 // Dropdown states
-const isNotificationOpen = ref(false)
 const isLangOpen = ref(false)
 const isProfileOpen = ref(false)
 
-const toggleNotifications = () => {
-  isNotificationOpen.value = !isNotificationOpen.value
-  isLangOpen.value = false
-  isProfileOpen.value = false
-}
-
 const toggleLang = () => {
   isLangOpen.value = !isLangOpen.value
-  isNotificationOpen.value = false
   isProfileOpen.value = false
 }
 
 const toggleProfile = () => {
   isProfileOpen.value = !isProfileOpen.value
-  isNotificationOpen.value = false
   isLangOpen.value = false
 }
 
@@ -465,7 +376,6 @@ watch(() => route.path, () => {
   if (contentArea.value) {
     contentArea.value.scrollTop = 0
   }
-  isNotificationOpen.value = false
   isLangOpen.value = false
   isProfileOpen.value = false
 })
@@ -474,40 +384,6 @@ const colorMode = useColorMode()
 const { locale, setLocale, t } = useI18n()
 const { isSidebarOpen } = useLayoutState()
 const { searchQuery, placeholder, clear: clearSearch } = useGlobalSearch()
-
-// Sample boutique live notifications
-const notifications = ref([
-  {
-    id: 1,
-    title: 'Low Silk Stock Alert',
-    message: 'Pidan Gold Silk (#PK-SLK-04) has 3.5m remaining.',
-    time: '10m ago',
-    type: 'alert',
-    unread: true
-  },
-  {
-    id: 2,
-    title: 'POS Order Completed',
-    message: 'Order #POS26/0030 ($185.00) paid via ABA PAY.',
-    time: '25m ago',
-    type: 'sale',
-    unread: true
-  },
-  {
-    id: 3,
-    title: 'Inventory Adjustment',
-    message: 'Added 50.00m Handwoven Royal Ikat Silk.',
-    time: '2h ago',
-    type: 'stock',
-    unread: true
-  }
-])
-
-const unreadCount = computed(() => notifications.value.filter(n => n.unread).length)
-
-const markAllNotificationsRead = () => {
-  notifications.value.forEach(n => { n.unread = false })
-}
 
 const selectLanguage = async (code: 'en' | 'km' | 'zh') => {
   await setLocale(code)
@@ -528,7 +404,6 @@ const handleLogout = async () => {
 const handleGlobalClick = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null
   if (target && typeof target.closest === 'function' && !target.closest('.header-dropdown-container')) {
-    isNotificationOpen.value = false
     isLangOpen.value = false
     isProfileOpen.value = false
   }

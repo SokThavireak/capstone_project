@@ -15,11 +15,28 @@ import { Product } from '../catalog/entities/product.entity';
 import { StockMovement } from '../adjustments/entities/stock-movement.entity';
 import { User } from '../users/entities/user.entity';
 import { AuditService } from '../audit/audit.service';
+import { businessDateRange } from '../common/business-date-range';
 import {
   CreateReturnDto,
   CreateSaleDto,
   UpdateFulfillmentDto,
 } from './dto/sales.dto';
+
+const usd = (amount: Decimal) => amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+function allocateUSD(total: Decimal, weights: Decimal[]): Decimal[] {
+  const weightTotal = weights.reduce((sum, weight) => sum.plus(weight), new Decimal(0));
+  let cumulativeWeight = new Decimal(0);
+  let allocated = new Decimal(0);
+  return weights.map((weight) => {
+    if (weightTotal.isZero()) return new Decimal(0);
+    cumulativeWeight = cumulativeWeight.plus(weight);
+    const cumulativeAmount = usd(total.times(cumulativeWeight).div(weightTotal));
+    const share = cumulativeAmount.minus(allocated);
+    allocated = cumulativeAmount;
+    return share;
+  });
+}
 
 @Injectable()
 export class SalesService {
@@ -33,33 +50,28 @@ export class SalesService {
 
   async createSale(dto: CreateSaleDto, actor: User, headerIdemKey?: string) {
     const idempotencyKey = (dto.idempotency_key || headerIdemKey || '').trim() || null;
-
-    if (idempotencyKey) {
-      const existing = await this.saleRepo.findOne({
-        where: { idempotencyKey },
-        relations: ['items'],
-      });
-      if (existing) {
-        return this.mapSale(existing);
-      }
-    }
-
     const paymentMethod = dto.payment_method || 'cash';
-    if (paymentMethod === 'khqr' && !dto.khqr_confirmed) {
-      throw new BadRequestException(
-        'KHQR payment requires explicit cashier confirmation that payment was received',
-      );
-    }
-
     const exchangeRate = new Decimal(dto.exchange_rate ?? 4050);
 
     const savedSale = await this.dataSource.transaction(async (manager) => {
       if (idempotencyKey) {
+        // Keep the retry lookup and the sale write under the same transaction lock.
+        await manager.query(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+          [`${actor.id}:${idempotencyKey}`],
+        );
         const existingInTx = await manager.findOne(Sale, {
-          where: { idempotencyKey },
+          where: { cashierId: actor.id, idempotencyKey },
           relations: ['items'],
         });
         if (existingInTx) return existingInTx;
+      }
+
+      if (idempotencyKey && idempotencyKey.length > 128) {
+        throw new BadRequestException('Checkout retry key cannot exceed 128 characters');
+      }
+      if (paymentMethod === 'khqr' && (!dto.khqr_confirmed || dto.expected_total_usd === undefined)) {
+        throw new BadRequestException('KHQR payment requires cashier confirmation of the quoted amount received');
       }
 
       const uniqueProductIds = Array.from(
@@ -68,7 +80,8 @@ export class SalesService {
 
       const products = await manager
         .createQueryBuilder(Product, 'p')
-        .setLock('pessimistic_write')
+        .leftJoinAndSelect('p.color', 'color')
+        .setLock('pessimistic_write', undefined, ['p'])
         .where('p.id IN (:...ids)', { ids: uniqueProductIds })
         .orderBy('p.id', 'ASC')
         .getMany();
@@ -114,9 +127,12 @@ export class SalesService {
         if (discType === 'fixed') {
           lineDisc = Decimal.min(discVal, lineGross);
         } else {
+          if (discVal.gt(100)) {
+            throw new BadRequestException('Percentage line discount cannot exceed 100%');
+          }
           lineDisc = lineGross.times(discVal).div(100);
         }
-        lineDisc = lineDisc.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        lineDisc = Decimal.min(lineGross, usd(lineDisc));
         const afterLineDisc = lineGross.minus(lineDisc);
 
         subtotal = subtotal.plus(lineGross);
@@ -141,27 +157,24 @@ export class SalesService {
       if (globalDiscType === 'fixed') {
         globalDiscAmount = Decimal.min(globalDiscVal, afterItemDiscounts);
       } else {
+        if (globalDiscVal.gt(100)) {
+          throw new BadRequestException('Percentage order discount cannot exceed 100%');
+        }
         globalDiscAmount = afterItemDiscounts.times(globalDiscVal).div(100);
       }
-      globalDiscAmount = globalDiscAmount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      globalDiscAmount = usd(globalDiscAmount);
 
-      const grandTotal = Decimal.max(0, afterItemDiscounts.minus(globalDiscAmount))
-        .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      const grandTotal = usd(Decimal.max(0, afterItemDiscounts.minus(globalDiscAmount)));
       const totalKHR = grandTotal.times(exchangeRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
 
-      // Allocate order discount proportionally across lines
-      let allocatedSum = new Decimal(0);
-      const lineAllocations = preparedLines.map((line, idx) => {
-        if (idx === preparedLines.length - 1) {
-          return globalDiscAmount.minus(allocatedSum);
-        }
-        const share = afterItemDiscounts.gt(0)
-          ? globalDiscAmount.times(line.afterLineDisc).div(afterItemDiscounts)
-          : new Decimal(0);
-        const rounded = share.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-        allocatedSum = allocatedSum.plus(rounded);
-        return rounded;
-      });
+      if (dto.expected_total_usd !== undefined && !grandTotal.eq(dto.expected_total_usd)) {
+        throw new ConflictException('The order total changed. Review the updated prices before recording payment.');
+      }
+
+      const lineWeights = preparedLines.map(line => line.afterLineDisc);
+      const roundedLines = allocateUSD(usd(afterItemDiscounts), lineWeights);
+      const lineAllocations = allocateUSD(globalDiscAmount, roundedLines);
+      const netLineTotals = roundedLines.map((line, index) => line.minus(lineAllocations[index]));
 
       // Validate cash tender
       const tenderedUsd = new Decimal(dto.cash_tendered_usd ?? (paymentMethod === 'cash' ? grandTotal : 0));
@@ -183,13 +196,10 @@ export class SalesService {
         changeKhr = changeUsd.times(exchangeRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
       }
 
-      // Generate unique PK- reference
-      const countRes = await manager
-        .createQueryBuilder(Sale, 's')
-        .select('COALESCE(MAX(s.id), 0)', 'maxId')
-        .getRawOne();
-      const nextNum = Number(countRes?.maxId || 0) + 1;
-      const referenceNo = `PK-${String(nextNum).padStart(5, '0')}`;
+      const [{ next_val }] = await manager.query(
+        "SELECT nextval('sales_reference_seq') AS next_val",
+      );
+      const referenceNo = `PK-${String(next_val).padStart(5, '0')}`;
 
       const orderType = dto.order_type || 'direct';
       const fulfillmentStatus = orderType === 'tailoring' ? 'pending' : 'completed';
@@ -230,7 +240,7 @@ export class SalesService {
       for (let i = 0; i < preparedLines.length; i++) {
         const l = preparedLines[i];
         const orderAlloc = lineAllocations[i];
-        const netLineTotal = l.afterLineDisc.minus(orderAlloc).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        const netLineTotal = netLineTotals[i];
 
         const sl = manager.create(SaleLine, {
           saleId: persistedSale.id,
@@ -315,14 +325,9 @@ export class SalesService {
     if (params.status) {
       qb.andWhere('s.saleStatus = :status', { status: params.status });
     }
-    if (params.from) {
-      qb.andWhere('s.createdAt >= :from', { from: new Date(params.from) });
-    }
-    if (params.to) {
-      const toDate = new Date(params.to);
-      if (params.to.length === 10) toDate.setUTCHours(23, 59, 59, 999);
-      qb.andWhere('s.createdAt <= :to', { to: toDate });
-    }
+    const range = businessDateRange(params.from, params.to);
+    if (range.start) qb.andWhere('s.createdAt >= :from', { from: range.start });
+    if (range.end) qb.andWhere(`s.createdAt ${range.endOperator} :to`, { to: range.end });
 
     const sales = await qb.getMany();
     return sales.map((s) => this.mapSale(s));
@@ -357,27 +362,23 @@ export class SalesService {
     dto: UpdateFulfillmentDto,
     actor: User,
   ) {
-    const sale = await this.saleRepo.findOne({
-      where: { id },
-      relations: ['items'],
-    });
-    if (!sale) throw new NotFoundException('Invoice not found');
-
-    sale.fulfillmentStatus = dto.fulfillment_status;
-    await this.saleRepo.save(sale);
-
-    await this.auditService.log({
-      actorId: actor.id,
-      userName: actor.name,
-      actorRole: actor.group?.code || null,
-      action: 'FULFILLMENT_UPDATED',
-      entityType: 'sale',
-      entityId: sale.referenceNo,
-      description: `Updated fulfillment for ${sale.referenceNo} to ${dto.fulfillment_status}`,
-      metadata: { fulfillment_status: dto.fulfillment_status },
+    await this.dataSource.transaction(async manager => {
+      const sale = await manager.findOne(Sale, { where: { id }, loadEagerRelations: false });
+      if (!sale) throw new NotFoundException('Invoice not found');
+      await manager.update(Sale, id, { fulfillmentStatus: dto.fulfillment_status });
+      await this.auditService.log({
+        actorId: actor.id,
+        userName: actor.name,
+        actorRole: actor.group?.code || null,
+        action: 'FULFILLMENT_UPDATED',
+        entityType: 'sale',
+        entityId: sale.referenceNo,
+        description: `Updated fulfillment for ${sale.referenceNo} to ${dto.fulfillment_status}`,
+        metadata: { fulfillment_status: dto.fulfillment_status },
+      }, manager);
     });
 
-    return this.mapSale(sale);
+    return this.getSale(id);
   }
 
   async recordPrintRequest(id: number, actor: User) {
@@ -415,6 +416,9 @@ export class SalesService {
         .getMany();
 
       const lineMap = new Map(sale.items.map((l) => [l.id, l]));
+      const amountPaid = new Decimal(sale.amountPaid);
+      const invoiceRemaining = Decimal.max(0, amountPaid.minus(sale.returnedTotal));
+      const budgets = this.refundBudgets(sale);
       let totalRefund = new Decimal(0);
       const returnLines: Array<{
         saleLine: SaleLine;
@@ -422,7 +426,7 @@ export class SalesService {
         refundAmount: Decimal;
       }> = [];
 
-      for (const reqItem of dto.items) {
+      for (const reqItem of [...dto.items].sort((a, b) => a.sale_line_id - b.sale_line_id)) {
         const line = lineMap.get(reqItem.sale_line_id);
         if (!line) {
           throw new BadRequestException(
@@ -441,23 +445,28 @@ export class SalesService {
           );
         }
 
-        const netLineTotal = new Decimal(line.netLineTotal);
         const alreadyRefunded = new Decimal(line.refundedAmount);
-        const isFinalReturnForLine = alreadyReturned.plus(reqQty).equals(origQty);
-
-        let refundAmount: Decimal;
-        if (isFinalReturnForLine) {
-          refundAmount = netLineTotal.minus(alreadyRefunded);
-        } else {
-          refundAmount = netLineTotal
-            .times(reqQty)
-            .div(origQty)
-            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-        }
+        const cumulativeRefund = usd(budgets.get(line.id)!.times(alreadyReturned.plus(reqQty)).div(origQty));
+        const refundAmount = Decimal.min(
+          Decimal.max(0, cumulativeRefund.minus(alreadyRefunded)),
+          invoiceRemaining.minus(totalRefund),
+        );
 
         totalRefund = totalRefund.plus(refundAmount);
         returnLines.push({ saleLine: line, qty: reqQty, refundAmount });
       }
+
+      const restockIds = [...new Set(returnLines
+        .filter(({ saleLine }) => !saleLine.isService)
+        .map(({ saleLine }) => saleLine.productId))];
+      const restockProducts = restockIds.length
+        ? await manager.createQueryBuilder(Product, 'p')
+          .where('p.id IN (:...ids)', { ids: restockIds })
+          .orderBy('p.id', 'ASC')
+          .setLock('pessimistic_write')
+          .getMany()
+        : [];
+      const restockById = new Map(restockProducts.map(product => [product.id, product]));
 
       const saleReturn = await manager.save(
         SaleReturn,
@@ -492,11 +501,7 @@ export class SalesService {
         await manager.save(SaleLine, rl.saleLine);
 
         if (!rl.saleLine.isService) {
-          const product = await manager.findOne(Product, {
-            where: { id: rl.saleLine.productId },
-            loadEagerRelations: false,
-            lock: { mode: 'pessimistic_write' },
-          });
+          const product = restockById.get(rl.saleLine.productId);
           if (product) {
             product.stock = new Decimal(product.stock).plus(rl.qty).toFixed(4);
             await manager.save(Product, product);
@@ -519,14 +524,13 @@ export class SalesService {
       }
 
       const newReturnedTotal = new Decimal(sale.returnedTotal).plus(totalRefund);
-      const amountPaid = new Decimal(sale.amountPaid);
       const allReturned = sale.items.every((l) =>
         new Decimal(l.returnedQuantity).equals(new Decimal(l.quantity)),
       );
 
       sale.returnedTotal = newReturnedTotal.toFixed(4);
       sale.paymentStatus =
-        allReturned || newReturnedTotal.greaterThanOrEqualTo(amountPaid)
+        allReturned || (amountPaid.gt(0) && newReturnedTotal.greaterThanOrEqualTo(amountPaid))
           ? 'refunded'
           : 'partial_refund';
       sale.saleStatus = allReturned ? 'returned' : 'partial_return';
@@ -553,9 +557,21 @@ export class SalesService {
     return result;
   }
 
+  private refundBudgets(sale: Sale) {
+    const lines = [...(sale.items || [])].sort((left, right) => left.id - right.id);
+    const snapshotTotals = lines.map(line => Decimal.max(0, line.netLineTotal));
+    // Repair legacy rounding for refunds while preserving the original invoice snapshot.
+    const weights = snapshotTotals.some(total => total.gt(0))
+      ? snapshotTotals
+      : lines.map(line => new Decimal(line.price).times(line.quantity));
+    const refundableAmounts = allocateUSD(usd(Decimal.max(0, sale.amountPaid)), weights);
+    return new Map(lines.map((line, index) => [line.id, refundableAmounts[index]]));
+  }
+
   private mapSale(s: Sale) {
     const total = Number(s.total);
     const returnedTotal = Number(s.returnedTotal);
+    const budgets = this.refundBudgets(s);
     return {
       id: s.id,
       reference_no: s.referenceNo,
@@ -603,6 +619,7 @@ export class SalesService {
         line_discount_amount: Number(l.lineDiscountAmount),
         order_discount_allocated: Number(l.orderDiscountAllocated),
         net_line_total: Number(l.netLineTotal),
+        refundable_line_total: budgets.get(l.id)?.toNumber() ?? 0,
         returned_quantity: Number(l.returnedQuantity),
         refunded_amount: Number(l.refundedAmount),
         colorName: l.colorName,

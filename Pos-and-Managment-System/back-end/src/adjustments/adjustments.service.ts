@@ -13,6 +13,13 @@ import { CreateAdjustmentDto } from './dto/adjustments.dto';
 import { User } from '../users/entities/user.entity';
 import { AuditService } from '../audit/audit.service';
 
+const businessDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Phnom_Penh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 @Injectable()
 export class AdjustmentsService {
   constructor(
@@ -60,19 +67,20 @@ export class AdjustmentsService {
 
       if (newStock.isNegative()) {
         throw new BadRequestException(
-          `Adjustment would make stock negative for ${product.name} (current: ${Number(product.stock)}, change: ${signedQty.toFixed(2)})`,
+          `Adjustment would make stock negative for ${product.name} (current: ${product.stock}, change: ${signedQty.toFixed(4)})`,
         );
+      }
+      if (newStock.gte('10000000000')) {
+        throw new BadRequestException('Adjustment would exceed the supported stock quantity');
       }
 
       product.stock = newStock.toFixed(4);
       await manager.save(Product, product);
 
-      const countRes = await manager
-        .createQueryBuilder(StockMovement, 'm')
-        .select('COALESCE(MAX(m.id), 0)', 'maxId')
-        .getRawOne();
-      const nextNum = Number(countRes?.maxId || 0) + 1;
-      const referenceNo = `ADJ-${String(nextNum).padStart(5, '0')}`;
+      const [{ next_val }] = await manager.query(
+        "SELECT nextval('adjustment_reference_seq') AS next_val",
+      );
+      const referenceNo = `ADJ-${String(next_val).padStart(5, '0')}`;
 
       const movement = await manager.save(
         StockMovement,
@@ -95,7 +103,7 @@ export class AdjustmentsService {
           actorId: actor.id,
           userName: actor.name,
           action: 'ADJUSTMENT',
-          description: `Stock ${dto.type}: ${signedQty.gt(0) ? '+' : ''}${signedQty.toFixed(2)}${product.unit} ${product.name} (${referenceNo})`,
+          description: `Stock ${dto.type}: ${signedQty.gt(0) ? '+' : ''}${signedQty.toFixed(4)}${product.unit} ${product.name} (${referenceNo})`,
           metadata: { movementId: movement.id, referenceNo },
         },
         manager,
@@ -136,6 +144,9 @@ export class AdjustmentsService {
           `Reversing this adjustment would make stock negative for ${product.name}`,
         );
       }
+      if (newStock.gte('10000000000')) {
+        throw new BadRequestException('Reversal would exceed the supported stock quantity');
+      }
 
       product.stock = newStock.toFixed(4);
       await manager.save(Product, product);
@@ -148,7 +159,7 @@ export class AdjustmentsService {
         manager.create(StockMovement, {
           referenceNo: `REV-${orig.referenceNo}`,
           productId: product.id,
-          unit: product.unit,
+          unit: orig.unit,
           quantity: reverseQty.toFixed(4),
           movementType: 'adjustment_reversal',
           reason: `Reversal of ${orig.referenceNo}`,
@@ -164,7 +175,7 @@ export class AdjustmentsService {
           actorId: actor.id,
           userName: actor.name,
           action: 'ADJUSTMENT_REVERSED',
-          description: `Reversed adjustment ${orig.referenceNo} (${reverseQty.gt(0) ? '+' : ''}${reverseQty.toFixed(2)}${product.unit} ${product.name})`,
+          description: `Reversed adjustment ${orig.referenceNo} (${reverseQty.gt(0) ? '+' : ''}${reverseQty.toFixed(4)}${orig.unit} ${product.name})`,
           metadata: { originalId: orig.id, reversalId: revMovement.id },
         },
         manager,
@@ -181,7 +192,7 @@ export class AdjustmentsService {
     return {
       id: m.id,
       reference_no: m.referenceNo,
-      date: m.createdAt.toISOString().split('T')[0],
+      date: businessDate.format(m.createdAt),
       created_at: m.createdAt.toISOString(),
       product_id: m.productId,
       product_name: m.product?.name || '',

@@ -8,12 +8,37 @@
       :products-count="products.length"
       :exchange-rate="exchangeRate"
       :sales-count="sales.length"
+      :staff-name="currentUser?.name"
       @scan="handleScan"
       @toggle-sidebar="toggleSidebar"
       @open-rate-modal="openRateModal"
       @open-history="showHistory = true"
       @open-shortcuts="showShortcutsModal = true"
     />
+
+    <div
+      v-if="pendingCheckout"
+      class="print:hidden flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-amber-100 dark:bg-amber-950 text-amber-950 dark:text-amber-100 text-sm"
+      role="status"
+    >
+      <span v-if="isProcessing">Saving checkout…</span>
+      <span v-else>
+        The checkout outcome is unknown. Retry the original
+        {{ pendingCheckout.payload.payment_method === 'cash' ? 'cash' : 'KHQR' }}
+        checkout for ${{ pendingCheckout.payload.expected_total_usd.toFixed(2) }}.
+      </span>
+      <button
+        v-if="!isProcessing"
+        type="button"
+        class="rounded-lg bg-amber-900 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+        @click="retryCheckout"
+      >
+        Retry Original Checkout
+      </button>
+    </div>
+    <p v-else-if="orderNotice" role="status" class="print:hidden px-4 py-2 text-xs text-stone-700 dark:text-stone-200">
+      {{ orderNotice }}
+    </p>
 
     <!-- Mobile Screen Mode Switcher: Products vs Order Cart -->
     <div class="lg:hidden flex items-center bg-stone-100 dark:bg-atelier-card border-b border-atelier-border dark:border-atelier-borderDark p-1.5 shrink-0 z-20">
@@ -50,7 +75,7 @@
     </div>
 
     <!-- MAIN POS WORKSPACE: 2-COLUMN LUXURY LAYOUT -->
-    <div class="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 print:block relative">
+    <div :inert="Boolean(pendingCheckout) || isProcessing" class="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 print:block relative">
       <!-- LEFT COLUMN: CATALOG -->
       <PosCatalog 
         :products="products"
@@ -74,6 +99,7 @@
       <!-- RIGHT COLUMN: CURRENT ORDER CART -->
       <PosCart 
         :cart="cart"
+        :has-order-details="hasOrderDetails"
         :checkout-form="checkoutForm"
         :cart-subtotal="cartSubtotal"
         :cart-item-discounts="cartItemDiscounts"
@@ -88,6 +114,7 @@
         @remove-item="removeCartItem"
         @update-quantity="updateQuantity"
         @set-cut-length="setCutLength"
+        @commit-quantity="commitQuantity"
         @open-tender-drawer="openTenderDrawer"
       />
     </div>
@@ -117,6 +144,7 @@
     <PosPrecisionCutterModal
       v-model="showPrecisionCutter"
       :item="precisionItem"
+      :available-stock="precisionStockAvailable"
       :exchange-rate="exchangeRate"
       @confirm="confirmPrecisionCut"
     />
@@ -165,7 +193,6 @@
       :cart-total="cartTotal"
       :cart-total-k-h-r="cartTotalKHR"
       :checkout-form="checkoutForm"
-      :store-settings="storeSettings"
       :exchange-rate="exchangeRate"
     />
 
@@ -173,14 +200,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import Decimal from 'decimal.js'
 import { useHead } from '#imports'
 import { usePosState } from '~/composables/usePosState'
 import { useLayoutState } from '~/composables/useLayoutState'
 import { useUiAlert } from '~/composables/useUiAlert'
 
-import { checkoutTotals } from '~/utils/saleWorkflow'
+import { checkoutMayHaveSaved, checkoutTotals, parseCartQuantity, remainingCartStock } from '~/utils/saleWorkflow'
 import { printA5InvoiceIsolated } from '~/utils/invoicePrint'
 
 useHead({
@@ -188,12 +215,17 @@ useHead({
 })
 
 const { toggleSidebar } = useLayoutState()
-const { products, categories, colors, sales, createSale, refreshCatalog, recordInvoicePrint, receiptCodeFormat, storeSettings, activeCompletedInvoice } = usePosState()
+const {
+  products, categories, colors, sales, createSale, refreshCatalog, recordInvoicePrint,
+  receiptCodeFormat, storeSettings, currentUser, activeCompletedInvoice
+} = usePosState()
 const { showConfirm, showAlert } = useUiAlert()
 
 const headerRef = ref(null)
 const tenderRef = ref(null)
-let pendingCheckout
+const checkoutAttempts = useState('pos_checkout_attempts', () => ({}))
+const pendingCheckout = computed(() => checkoutAttempts.value[currentUser.value?.id])
+const orderNotice = ref('')
 
 // Navigation / Mobile Screen Mode
 const activeMobileTab = ref('catalog') // 'catalog' | 'cart'
@@ -224,13 +256,14 @@ const isProcessing = ref(false)
 const activePrintFormat = ref('80mm')
 
 // Checkout Form & Order Data
-const checkoutForm = ref({
+const emptyCheckoutForm = () => ({
   customer_name: '',
   customer_phone: '',
   sale_status_id: 1, // 1: Direct Sale, 2: Custom Tailoring
   pickup_date: '',
   tailoring_note: ''
 })
+const checkoutForm = ref(emptyCheckoutForm())
 
 // Global Discounts
 const globalDiscount = ref(0)
@@ -238,6 +271,16 @@ const globalDiscountType = ref('percent') // 'percent' | 'fixed'
 
 // Cart Reactive State
 const cart = ref([])
+const hasOrderDetails = computed(() => cart.value.length > 0 || globalDiscount.value !== 0 ||
+  globalDiscountType.value !== 'percent' || Object.entries(emptyCheckoutForm()).some(
+    ([field, defaultValue]) => checkoutForm.value[field] !== defaultValue
+  ))
+const findProduct = (id) => products.value.find(product => product.id === id)
+const precisionStockAvailable = computed(() => {
+  if (!precisionItem.value) return null
+  const current = findProduct(precisionItem.value.id)
+  return current ? remainingCartStock(current, cart.value)?.toNumber() ?? null : 0
+})
 
 // Last Completed Invoice
 const completedInvoice = ref({
@@ -312,6 +355,7 @@ const togglePin = (item) => {
 }
 
 const openPrecisionCutter = (item) => {
+  if (pendingCheckout.value) return
   precisionItem.value = item
   showPrecisionCutter.value = true
 }
@@ -321,73 +365,107 @@ const confirmPrecisionCut = (item, length) => {
 }
 
 const addToCartWithCut = (product, cutLength = 1) => {
-  if (!product) return
-  if (product.stock <= 0 && !product.is_service) {
-    showAlert(`"${product.name}" is currently sold out.`, "Out of Stock", "error")
+  if (!product || pendingCheckout.value) return
+  const currentProduct = findProduct(product.id)
+  if (!currentProduct) {
+    orderNotice.value = `"${product.name}" is no longer available.`
+    return
+  }
+  const quantity = parseCartQuantity(cutLength)
+  if (!quantity) return
+  const available = remainingCartStock(currentProduct, cart.value)
+  if (available?.lt(quantity)) {
+    orderNotice.value = `"${product.name}" has ${available} ${product.unit} left after the current order.`
     return
   }
 
-  const existingIdx = cart.value.findIndex(ci => ci.id === product.id)
-  if (existingIdx >= 0) {
-    cart.value[existingIdx].quantity = new Decimal(cart.value[existingIdx].quantity).plus(cutLength).toDecimalPlaces(4).toNumber()
+  const line = cart.value.find(item => item.id === product.id)
+  if (line) {
+    line.quantity = new Decimal(line.quantity).plus(quantity).toNumber()
   } else {
     cart.value.push({
       cartItemId: `cart-${product.id}-${Date.now()}`,
-      id: product.id,
-      name: product.name,
-      code: product.code,
-      price: product.price,
-      stock: product.stock,
-      unit: product.unit || 'm',
-      colorName: product.colorName,
-      colorCode: product.colorCode,
-      image: product.image,
-      quantity: cutLength,
+      ...currentProduct,
+      unit: currentProduct.unit || 'm',
+      quantity: quantity.toNumber(),
       discount: 0,
       discountType: 'percent',
       showDiscount: false
     })
   }
 
-  showAlert(`Added ${cutLength}${product.unit || 'm'} of "${product.name}" to order`, "Added", "success", 1200)
+  orderNotice.value = `Added ${quantity} ${product.unit || 'm'} of "${product.name}" to the order.`
+}
+
+const validateLineStock = (cartItem, quantity) => {
+  const product = findProduct(cartItem.id)
+  if (!product) {
+    orderNotice.value = `"${cartItem.name}" is no longer available.`
+    return false
+  }
+  const available = remainingCartStock(product, cart.value, cartItem.cartItemId)
+  if (available?.lt(quantity)) {
+    orderNotice.value = `"${cartItem.name}" has ${available} ${cartItem.unit} available for this line.`
+    return false
+  }
+  return true
 }
 
 const updateQuantity = (cartItem, delta) => {
-  const newQty = new Decimal(cartItem.quantity).plus(delta).toDecimalPlaces(4).toNumber()
-  if (newQty <= 0) {
+  if (pendingCheckout.value) return
+  const quantity = new Decimal(cartItem.quantity).plus(delta)
+  if (quantity.lte(0)) {
     const idx = cart.value.findIndex(i => i.cartItemId === cartItem.cartItemId)
-    if (idx >= 0) cart.value.splice(idx, 1)
+    if (idx >= 0) removeCartItem(idx)
   } else {
-    cartItem.quantity = newQty
+    setCutLength(cartItem, quantity.toNumber())
   }
 }
 
 const setCutLength = (cartItem, length) => {
-  cartItem.quantity = length
+  if (pendingCheckout.value) return
+  const quantity = parseCartQuantity(length)
+  if (!quantity || !validateLineStock(cartItem, quantity)) return
+  cartItem.quantity = quantity.toNumber()
+  orderNotice.value = ''
+}
+
+const commitQuantity = (cartItem, input) => {
+  if (input.validity.badInput) {
+    orderNotice.value = 'Enter a positive quantity with up to four decimal places.'
+  } else if (input.value.trim() !== '' && input.value !== String(cartItem.quantity)) {
+    const quantity = parseCartQuantity(input.value)
+    if (quantity) setCutLength(cartItem, quantity.toNumber())
+    else orderNotice.value = 'Enter a positive quantity with up to four decimal places.'
+  }
+  input.value = String(cartItem.quantity)
 }
 
 const removeCartItem = (idx) => {
+  if (pendingCheckout.value) return
   cart.value.splice(idx, 1)
+  orderNotice.value = ''
 }
 
 const confirmClearCart = async () => {
+  if (pendingCheckout.value) return
   const result = await showConfirm("Are you sure you want to clear the entire current order?", "Clear Order")
-  if (result.isConfirmed) {
-    cart.value = []
-    globalDiscount.value = 0
-  }
+  if (result.isConfirmed && !pendingCheckout.value) resetOrder()
 }
 
 const openTenderDrawer = () => {
-  if (cart.value.length === 0) return
+  if (pendingCheckout.value || !cart.value.length || !cart.value.every(item => validateLineStock(item, item.quantity))) return
+  for (const item of cart.value) item.price = findProduct(item.id).price
   showTenderModal.value = true
 }
 
 const openRateModal = () => {
+  if (pendingCheckout.value) return
   showRateModal.value = true
 }
 
 const saveExchangeRate = (newRate) => {
+  if (pendingCheckout.value) return
   exchangeRate.value = newRate
   showAlert(`Exchange rate set to ៛${newRate.toLocaleString()} per $1`, "Updated", "success")
 }
@@ -409,7 +487,8 @@ let scanTimer = null
 const onGlobalKeydown = (e) => {
   if (e.key === 'F2') {
     e.preventDefault()
-    if (cart.value.length > 0) showTenderModal.value = true
+    if (e.target?.tagName === 'INPUT') e.target.blur()
+    openTenderDrawer()
     return
   }
 
@@ -459,8 +538,13 @@ onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
 onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 // Process Checkout & Settlement
-const processCheckout = async (shouldPrint, tender) => {
-  if (isProcessing.value || !cart.value.length) return
+const processCheckout = (printFormat, tender) => {
+  const cashierId = currentUser.value?.id
+  if (!cashierId || isProcessing.value || pendingCheckout.value || !cart.value.length) return
+  if (!cart.value.every(item => validateLineStock(item, item.quantity))) {
+    showTenderModal.value = false
+    return
+  }
 
   const form = checkoutForm.value
   const payload = {
@@ -478,58 +562,81 @@ const processCheckout = async (shouldPrint, tender) => {
     pickup_date: form.pickup_date || undefined,
     tailoring_note: form.tailoring_note || undefined,
     exchange_rate: exchangeRate.value,
+    expected_total_usd: cartTotal.value,
     ...tender
   }
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')
+  const attempt = { key, payload, printFormat }
+  checkoutAttempts.value[cashierId] = attempt
+  return submitCheckout(cashierId, attempt, false)
+}
 
+const retryCheckout = () => {
+  if (isProcessing.value || !pendingCheckout.value) return
+  return submitCheckout(currentUser.value.id, pendingCheckout.value, true)
+}
+
+const submitCheckout = async (cashierId, attempt, wasRetry) => {
   isProcessing.value = true
+  let sale
   try {
-    const fingerprint = JSON.stringify(payload)
-    if (pendingCheckout?.fingerprint !== fingerprint) {
-      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
-        byte.toString(16).padStart(2, '0')
-      ).join('')
-      pendingCheckout = { fingerprint, key }
-    }
-
-    const sale = await createSale(payload, pendingCheckout.key)
-    pendingCheckout = undefined
-    completedInvoice.value = {
-      id: sale.id,
-      invoiceNo: sale.reference_no,
-      date: new Date(sale.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Phnom_Penh' }),
-      items: sale.items.map(item => ({ ...item, code: item.product_code })),
-      subtotal: sale.subtotal,
-      itemDiscounts: sale.itemDiscounts,
-      globalDiscount: sale.globalDiscount,
-      globalDiscountType: sale.globalDiscountType,
-      total: sale.total,
-      totalKHR: sale.totalKHR,
-      paymentMethod: sale.payment_method === 'cash' ? 'Cash' : 'ABA / KHQR (Scan)',
-      cashTenderedUSD: sale.cash_tendered_usd,
-      cashTenderedKHR: sale.cash_tendered_khr,
-      changeUSD: sale.change_usd,
-      changeKHR: sale.change_khr,
-      saleStatus: sale.order_type === 'tailoring' ? 'Custom Tailoring Order' : 'Direct Sale',
-      customerName: sale.customer_name || 'Walk-in Client',
-      customerPhone: sale.customer_phone
-    }
-
-    startNewOrder()
-    activeCompletedInvoice.value = completedInvoice.value
-    showReceiptModal.value = true
-    if (shouldPrint) triggerPrintA5()
-    void refreshCatalog().catch(() => showAlert(
-      'The sale was saved. Reload the page to see current stock.', 'Stock Refresh Failed', 'warning'
-    ))
+    sale = await createSale(attempt.payload, attempt.key)
+    if (!sale?.id || !Array.isArray(sale.items)) throw new Error('The checkout response was incomplete.')
   } catch (error) {
-    await showAlert(error?.message || 'Check your connection and retry the same order.', 'Checkout Failed', 'error')
+    if (!checkoutMayHaveSaved(error?.statusCode, wasRetry, error?.sessionChanged)) {
+      delete checkoutAttempts.value[cashierId]
+      await refreshCatalog().catch(() => {})
+      for (const item of cart.value) {
+        const product = findProduct(item.id)
+        if (product) item.price = product.price
+      }
+    }
+    showTenderModal.value = false
+    orderNotice.value = error?.message || 'Checkout could not be saved.'
+    return
   } finally {
     isProcessing.value = false
   }
+
+  delete checkoutAttempts.value[cashierId]
+  if (currentUser.value?.id !== cashierId) return
+  completedInvoice.value = {
+    id: sale.id,
+    invoiceNo: sale.reference_no,
+    staffName: sale.created_by,
+    exchangeRate: sale.exchange_rate,
+    date: new Date(sale.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Phnom_Penh' }),
+    items: sale.items.map(item => ({ ...item, code: item.product_code })),
+    subtotal: sale.subtotal,
+    itemDiscounts: sale.itemDiscounts,
+    globalDiscount: sale.globalDiscount,
+    globalDiscountType: sale.globalDiscountType,
+    total: sale.total,
+    totalKHR: sale.totalKHR,
+    paymentMethod: sale.payment_method === 'cash' ? 'Cash' : 'ABA / KHQR (Scan)',
+    cashTenderedUSD: sale.cash_tendered_usd,
+    cashTenderedKHR: sale.cash_tendered_khr,
+    changeUSD: sale.change_usd,
+    changeKHR: sale.change_khr,
+    saleStatus: sale.order_type === 'tailoring' ? 'Custom Tailoring Order' : 'Direct Sale',
+    customerName: sale.customer_name || 'Walk-in Client',
+    customerPhone: sale.customer_phone
+  }
+
+  resetOrder()
+  activeCompletedInvoice.value = completedInvoice.value
+  showReceiptModal.value = true
+  if (attempt.printFormat === 'a5') void triggerPrintA5()
+  if (attempt.printFormat === '80mm') void triggerPrintSlip()
+  void refreshCatalog().catch(() => showAlert(
+    'The sale was saved. Reload the page to see current stock.', 'Stock Refresh Failed', 'warning'
+  ))
 }
 
 const triggerPrintA5 = async () => {
-  if (completedInvoice.value) {
+  if (completedInvoice.value?.id) {
     activeCompletedInvoice.value = completedInvoice.value
     void recordInvoicePrint(completedInvoice.value.id).catch(() => {})
     if (!await printA5InvoiceIsolated(completedInvoice.value.id, { from: 'pos' })) {
@@ -538,41 +645,50 @@ const triggerPrintA5 = async () => {
   }
 }
 
-const triggerPrintSlip = () => {
+const triggerPrintSlip = async () => {
   if (!completedInvoice.value?.id) return
   void recordInvoicePrint(completedInvoice.value.id).catch(() => {})
   activePrintFormat.value = '80mm'
-  setTimeout(() => {
-    window.print()
-  }, 100)
+  await nextTick()
+  window.print()
 }
 
-const startNewOrder = () => {
-  isProcessing.value = false
+const resetOrder = () => {
   cart.value = []
   globalDiscount.value = 0
   globalDiscountType.value = 'percent'
-  checkoutForm.value.customer_name = ''
-  checkoutForm.value.customer_phone = ''
-  checkoutForm.value.sale_status_id = 1
-  checkoutForm.value.pickup_date = ''
-  checkoutForm.value.tailoring_note = ''
-  showReceiptModal.value = false
+  checkoutForm.value = emptyCheckoutForm()
+  orderNotice.value = ''
   showTenderModal.value = false
+  showCustomerModal.value = false
+  showPrecisionCutter.value = false
+  precisionItem.value = null
+}
+
+const startNewOrder = () => {
+  if (pendingCheckout.value) return
+  resetOrder()
+  showReceiptModal.value = false
 }
 
 const editPastSale = async (pastSale) => {
-  if (cart.value.length > 0) {
+  if (pendingCheckout.value) return
+  if (hasOrderDetails.value) {
     const result = await showConfirm("Current order will be replaced with this past sale. Continue?", "Warning")
     if (!result.isConfirmed) return
   }
-  cart.value = (pastSale.items || []).map((item, index) => ({
-    ...item,
-    id: item.product_id,
-    cartItemId: `cart-${item.product_id}-${index}`,
-    code: item.product_code,
-    stock: products.value.find(product => product.id === item.product_id)?.stock ?? 0
-  }))
+  if (pendingCheckout.value) return
+  resetOrder()
+  cart.value = (pastSale.items || []).map((item, index) => {
+    const product = findProduct(item.product_id)
+    return {
+      ...item,
+      id: item.product_id,
+      cartItemId: `cart-${item.product_id}-${index}`,
+      code: item.product_code,
+      price: product?.price ?? item.price
+    }
+  })
   checkoutForm.value.customer_name = pastSale.customer_name || ''
   checkoutForm.value.customer_phone = pastSale.customer_phone || ''
   checkoutForm.value.sale_status_id = pastSale.order_type === 'tailoring' ? 2 : 1

@@ -19,7 +19,7 @@
 
         <div class="flex items-center gap-1.5">
           <button 
-            v-if="cart.length > 0"
+            v-if="hasOrderDetails"
             type="button"
             @click="$emit('confirmClearCart')" 
             class="px-2 py-1 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs transition cursor-pointer flex items-center gap-1 btn-press" 
@@ -183,9 +183,12 @@
               </button>
               <input 
                 type="number" 
-                step="0.01" 
-                min="0.1"
-                v-model.number="cartItem.quantity" 
+                step="0.0001"
+                min="0.0001"
+                :value="cartItem.quantity"
+                :aria-label="`Quantity for ${cartItem.name}`"
+                @blur="$emit('commitQuantity', cartItem, $event.target as HTMLInputElement)"
+                @keydown.enter.prevent.stop="($event.target as HTMLInputElement).blur()"
                 class="w-14 h-9 text-center font-mono font-bold bg-white dark:bg-atelier-card text-stone-900 dark:text-stone-100 text-xs focus:outline-none tabular-nums"
               />
               <button 
@@ -202,11 +205,11 @@
 
           <!-- Line Price -->
           <div class="text-right">
-            <div v-if="getItemDiscountAmount(cartItem) > 0" class="text-[10px] text-stone-400 line-through font-mono tabular-nums">
-              ${{ ((cartItem.price || 0) * (cartItem.quantity || 1)).toFixed(2) }}
+            <div v-if="checkoutLineAmounts(cartItem).discount.gt(0)" class="text-[10px] text-stone-400 line-through font-mono tabular-nums">
+              ${{ checkoutLineAmounts(cartItem).gross.toFixed(2) }}
             </div>
             <div class="font-serif font-bold text-sm text-atelier-red dark:text-atelier-gold tabular-nums">
-              ${{ ((cartItem.price || 0) * (cartItem.quantity || 1) - getItemDiscountAmount(cartItem)).toFixed(2) }}
+              ${{ checkoutLineAmounts(cartItem).net.toFixed(2) }}
             </div>
           </div>
         </div>
@@ -363,8 +366,11 @@
 </template>
 
 <script setup lang="ts">
+import { checkoutLineAmounts } from '~/utils/saleWorkflow'
+
 defineProps<{
   cart: any[]
+  hasOrderDetails: boolean
   checkoutForm: any
   cartSubtotal: number
   cartItemDiscounts: number
@@ -382,19 +388,11 @@ defineEmits<{
   (e: 'removeItem', idx: number): void
   (e: 'updateQuantity', item: any, delta: number): void
   (e: 'setCutLength', item: any, len: number): void
+  (e: 'commitQuantity', item: any, input: HTMLInputElement): void
   (e: 'update:globalDiscount', val: number): void
   (e: 'update:globalDiscountType', val: string): void
   (e: 'openTenderDrawer'): void
 }>()
-
-const getItemDiscountAmount = (cartItem: any) => {
-  if (!cartItem.discount || cartItem.discount <= 0) return 0
-  const gross = (cartItem.price || 0) * (cartItem.quantity || 1)
-  if (cartItem.discountType === 'percent') {
-    return (gross * cartItem.discount) / 100
-  }
-  return Math.min(gross, cartItem.discount)
-}
 
 const formatKHR = (val: number) => {
   return new Intl.NumberFormat('km-KH').format(val || 0)

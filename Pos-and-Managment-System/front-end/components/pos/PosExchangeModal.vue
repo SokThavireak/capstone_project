@@ -7,17 +7,22 @@
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in"
     @click.self="close"
   >
-    <div class="bg-white dark:bg-atelier-card rounded-3xl shadow-2xl w-full max-w-xs overflow-hidden border border-atelier-border dark:border-atelier-borderDark p-5 space-y-3 text-stone-900 dark:text-stone-100">
+    <form @submit.prevent="handleSave" class="bg-white dark:bg-atelier-card rounded-3xl shadow-2xl w-full max-w-xs overflow-hidden border border-atelier-border dark:border-atelier-borderDark p-5 space-y-3 text-stone-900 dark:text-stone-100">
       <h3 id="rateModalHeading" class="font-serif font-bold text-sm text-stone-900 dark:text-stone-100">
         Set Currency Exchange Rate
       </h3>
-      <p class="text-[11px] text-stone-500 dark:text-stone-400">1 USD to Cambodian Riel (KHR):</p>
+      <p id="rateModalHint" class="text-[11px] text-stone-500 dark:text-stone-400">Enter 3,500 to 5,000 KHR per USD.</p>
       <div class="relative">
         <span class="absolute left-3 top-2.5 text-xs font-mono font-bold text-stone-400">៛</span>
         <input 
           type="number" 
           v-model.number="tempRate" 
           aria-label="Exchange Rate KHR per 1 USD"
+          aria-describedby="rateModalHint"
+          :min="minRate"
+          :max="maxRate"
+          step="any"
+          required
           class="w-full pl-7 pr-3 py-2 rounded-xl border border-atelier-border dark:border-atelier-borderDark bg-white dark:bg-atelier-dark font-mono font-bold text-sm focus:outline-none focus:border-atelier-gold text-stone-900 dark:text-white"
         />
       </div>
@@ -30,19 +35,19 @@
           Cancel
         </button>
         <button 
-          type="button" 
-          @click="handleSave" 
-          class="flex-1 py-2 rounded-xl bg-atelier-red hover:bg-atelier-redDark text-white text-xs font-bold transition cursor-pointer shadow-xs btn-press"
+          type="submit"
+          :disabled="!isValidRate"
+          class="flex-1 py-2 rounded-xl bg-atelier-red hover:bg-atelier-redDark text-white text-xs font-bold transition cursor-pointer shadow-xs btn-press disabled:opacity-50"
         >
           Save Rate
         </button>
       </div>
-    </div>
+    </form>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -54,10 +59,14 @@ const emit = defineEmits<{
   (e: 'save', newRate: number): void
 }>()
 
-const tempRate = ref(props.rate || 4100)
+const minRate = 3500
+const maxRate = 5000
+const tempRate = ref(props.rate)
+const isValidRate = computed(() => Number.isFinite(tempRate.value)
+  && tempRate.value >= minRate && tempRate.value <= maxRate)
 
-watch(() => props.rate, (newRate) => {
-  tempRate.value = newRate || 4100
+watch(() => [props.modelValue, props.rate], () => {
+  tempRate.value = props.rate
 })
 
 const close = () => {
@@ -65,7 +74,7 @@ const close = () => {
 }
 
 const handleSave = () => {
-  if (tempRate.value > 0) {
+  if (isValidRate.value) {
     emit('save', tempRate.value)
     close()
   }

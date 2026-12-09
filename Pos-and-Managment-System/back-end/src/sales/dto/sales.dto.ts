@@ -1,5 +1,6 @@
 import {
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -8,10 +9,12 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { HasDecimalPlaces } from '../../common/has-decimal-places';
 
 export class CheckoutItemDto {
   @Type(() => Number)
@@ -20,6 +23,7 @@ export class CheckoutItemDto {
 
   @Type(() => Number)
   @IsNumber()
+  @HasDecimalPlaces(4)
   @Min(0.0001)
   quantity: number;
 
@@ -81,6 +85,13 @@ export class CreateSaleDto {
 
   @Type(() => Number)
   @IsNumber()
+  @HasDecimalPlaces(2)
+  @Min(0)
+  @IsOptional()
+  expected_total_usd?: number;
+
+  @Type(() => Number)
+  @IsNumber()
   @Min(0)
   @IsOptional()
   cash_tendered_usd?: number;
@@ -93,7 +104,8 @@ export class CreateSaleDto {
 
   @Type(() => Number)
   @IsNumber()
-  @Min(1)
+  @Min(3500)
+  @Max(5000)
   @IsOptional()
   exchange_rate?: number;
 
@@ -109,6 +121,7 @@ export class ReturnLineItemDto {
 
   @Type(() => Number)
   @IsNumber()
+  @HasDecimalPlaces(4)
   @Min(0.0001)
   quantity: number;
 }
@@ -116,6 +129,7 @@ export class ReturnLineItemDto {
 export class CreateReturnDto {
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayUnique((item: ReturnLineItemDto) => item?.sale_line_id)
   @ValidateNested({ each: true })
   @Type(() => ReturnLineItemDto)
   items: ReturnLineItemDto[];

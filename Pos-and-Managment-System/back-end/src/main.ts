@@ -3,6 +3,7 @@ import { ValidationPipe, BadRequestException } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { rejectUntrustedMutationOrigins } from './request-origin';
 
 async function bootstrap() {
   if (process.env.ENFORCE_HTTPS === 'true') {
@@ -32,10 +33,13 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
 
+  const allowedOrigins = [
+    process.env.APP_ORIGIN,
+    ...(process.env.CORS_ORIGIN ?? 'http://localhost:3000').split(','),
+  ].map((origin) => origin?.trim() ?? '').filter(Boolean);
+  app.use(rejectUntrustedMutationOrigins(allowedOrigins));
   app.enableCors({
-    origin: process.env.CORS_ORIGIN?.split(',').map((o) => o.trim()) || [
-      'http://localhost:3000',
-    ],
+    origin: allowedOrigins,
     credentials: true,
   });
 

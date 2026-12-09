@@ -21,11 +21,12 @@
       </div>
     </div>
 
-    <FormsGroupForm @submit="handleCreate" />
+    <FormsGroupForm :saving="saving" @submit="handleCreate" />
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 
@@ -33,16 +34,21 @@ const router = useRouter()
 const { addGroup } = usePosState()
 const { showAlert } = useUiAlert()
 
-const handleCreate = (data) => {
-  const newGroup = {
-    id: Date.now(),
-    name: data.name,
-    description: data.description,
-    status: data.status
-  }
+const saving = ref(false)
 
-  addGroup(newGroup)
-  showAlert(`Role "${newGroup.name}" created successfully!`, "Success", "success")
-  router.push('/groups')
+const handleCreate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await addGroup(data)
+    await router.push('/groups')
+    await showAlert(`Role Group "${data.name}" created successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Create Role Group', 'error')
+    }
+  } finally {
+    saving.value = false
+  }
 }
 </script>

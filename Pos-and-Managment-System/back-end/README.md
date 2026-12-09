@@ -18,14 +18,40 @@ docker compose exec -e ADMIN_PASSWORD backend npm run create-admin:prod
 
 Open `http://localhost:3000`. The API health endpoint is `http://localhost:4000/api/v1/health`.
 
-For an HTTPS deployment, use a TLS-terminating reverse proxy and configure `APP_ORIGIN`, `CORS_ORIGIN`, and `NUXT_PUBLIC_API_BASE` for your public HTTPS URLs. Set `ENFORCE_HTTPS=true` and `COOKIE_SECURE=true`.
+## HTTPS deployment
+
+Keep both application ports on localhost and route public traffic through a TLS-terminating reverse proxy. For a single public host, route `/api/v1` to the API on port 4000 and all other paths to the frontend on port 3000. Set these values in the Compose `.env` before rebuilding.
+
+```dotenv
+APP_ORIGIN=https://pos.example.com
+CORS_ORIGIN=https://pos.example.com
+NUXT_PUBLIC_API_BASE=https://pos.example.com/api/v1
+ENFORCE_HTTPS=true
+COOKIE_SECURE=true
+TRUST_PROXY=true
+```
+
+Set `TRUST_PROXY=true` when requests reach the API through exactly one trusted proxy hop. Configure that proxy to set the forwarded client address and protocol. Keep the default `TRUST_PROXY=false` for direct connections.
+
+Use exact browser origins without trailing slashes. `CORS_ORIGIN` accepts a comma-separated list of additional approved origins. Both CORS and the API's write-request origin check use that list and `APP_ORIGIN`. Write requests with an unapproved `Origin` receive HTTP 403. Clients that omit the header continue through the normal API authentication and authorization checks. The session cookie uses `SameSite=Lax`, so the browser frontend and API must share a site when deployed on separate hosts.
+
+## Database backups and upgrades
+
+Before applying migrations to an existing installation, create a backup. Run these commands from `Pos-and-Managment-System/`.
+
+```bash
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/pidan-pos.dump'
+docker compose cp postgres:/tmp/pidan-pos.dump ./pidan-pos.dump
+```
+
+Store the dump securely outside the project and verify it by restoring to a separate PostgreSQL instance with `pg_restore`. Start the upgraded services with `docker compose up -d --build` and check the API health endpoint after migrations finish. Preserve the `pidan_pg_data` volume when stopping the stack.
 
 ## Local Development
 
-1. Copy `.env.example` to `.env` and adjust credentials if needed.
+1. Use Node.js 24.15 or newer in the Node 24 release line. Copy `.env.example` to `.env` and set the credentials for your local PostgreSQL instance.
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 3. Run database migrations:
    ```bash
@@ -35,7 +61,7 @@ For an HTTPS deployment, use a TLS-terminating reverse proxy and configure `APP_
    ```bash
    npm run create-admin
    ```
-   (Uses `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_NAME` from env or defaults to `admin` / `Admin@12345`.)
+   Set `ADMIN_PASSWORD` in your terminal or `.env`. You can also set `ADMIN_USERNAME`, `ADMIN_EMAIL`, and `ADMIN_NAME`.
 5. Start the API:
    ```bash
    npm run start:dev
@@ -43,7 +69,7 @@ For an HTTPS deployment, use a TLS-terminating reverse proxy and configure `APP_
 
 ## End-to-end test
 
-Run `npm run test:e2e` from `back-end/` using a local test PostgreSQL instance. The configured database account needs permission to create databases. The test creates a uniquely named temporary database, runs the compiled migrations, exercises the HTTP API, and removes the temporary database afterward. It covers checkout replay, concurrent returns, stock adjustments and one-time reversal, print audit requests, archived exports, role change and session revocation, and sign-out.
+Run `npm test -- --runInBand` for unit tests. Use a dedicated PostgreSQL 16 test instance for `npm run test:e2e`. Set `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `DATABASE_NAME` in the terminal for that instance. Use a role with permission to create databases and set `DATABASE_NAME=postgres` for its initial connection. The suite creates a randomly named temporary database, runs the compiled migrations, exercises the HTTP API, and drops the temporary database on teardown. GitHub Actions provisions a fresh service for each run.
 
 ## API Overview (`/api/v1`)
 

@@ -12,7 +12,7 @@
     <div class="bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 p-4 mb-6 rounded-2xl flex gap-3 items-start">
       <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
       <p class="text-xs text-amber-800 dark:text-amber-300">
-        <span class="font-bold">Security Notice:</span> New accounts require an administrator to assign a group/role (e.g., Cashier, Inventory Auditor, Store Manager) before POS access is unlocked.
+        An administrator must approve your staff account before you can sign in.
       </p>
     </div>
 
@@ -40,10 +40,11 @@
 
       <div>
         <label class="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1.5">{{ $t('form.password') }} <span class="text-rose-500">*</span></label>
-        <input type="password" v-model="form.password" required class="w-full px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/50 text-stone-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] transition font-mono" placeholder="••••••••" />
+        <input type="password" v-model="form.password" autocomplete="new-password" minlength="6" required class="w-full px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/50 text-stone-900 dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40 focus:border-[#C5A059] transition font-mono" placeholder="At least 6 characters" />
       </div>
 
-      <button type="submit" class="w-full py-2.5 mt-4 bg-[#8B263E] hover:bg-[#721F32] text-white font-medium rounded-xl shadow-sm transition text-xs cursor-pointer">
+      <p v-if="errorMessage" role="alert" class="text-xs text-rose-700 dark:text-rose-400">{{ errorMessage }}</p>
+      <button type="submit" :disabled="isSubmitting" class="w-full py-2.5 mt-4 bg-[#8B263E] hover:bg-[#721F32] text-white font-medium rounded-xl shadow-sm transition text-xs cursor-pointer disabled:opacity-50">
         {{ $t('actions.create_account') }}
       </button>
     </form>
@@ -56,8 +57,9 @@
 </template>
 
 <script setup>
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { usePosState } from '~/composables/usePosState'
 import { useStoreBranding } from '~/composables/useStoreBranding'
 
 definePageMeta({
@@ -66,20 +68,38 @@ definePageMeta({
 
 const router = useRouter()
 const { storeNameEn, storeNameKm } = useStoreBranding()
+const { register } = usePosState()
+const { showAlert } = useUiAlert()
+const isSubmitting = ref(false)
+const errorMessage = ref('')
 
 const form = reactive({
   name: '',
   username: '',
   email: '',
   phone: '',
-  password: '',
-  group_id: null,
-  status_id: 0
+  password: ''
 })
 
 const handleRegister = async () => {
-  const { showAlert } = useUiAlert()
-  await showAlert(`Account created for ${form.username}!\n\nPlease wait for an administrator to assign your role.`, 'Success', 'success')
-  router.push('/auth/login')
+  if (isSubmitting.value) return
+  isSubmitting.value = true
+  errorMessage.value = ''
+  try {
+    const registration = await register({
+      name: form.name.trim(),
+      username: form.username.trim(),
+      email: form.email.trim(),
+      phone: form.phone.trim() || undefined,
+      password: form.password
+    })
+    await showAlert(registration.message, 'Registration Submitted', 'success')
+    await router.replace('/auth/login')
+  } catch (error) {
+    const fieldErrors = Object.values(error?.errors || {}).flat()
+    errorMessage.value = fieldErrors.join(' ') || error?.message || 'Could not submit your registration. Try again.'
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>

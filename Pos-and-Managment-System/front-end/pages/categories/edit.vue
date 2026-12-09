@@ -34,7 +34,7 @@
       <FormsCategoryForm 
         :initial-data="initialData" 
         :is-edit="true" 
-        :current-id="categoryId"
+        :saving="saving"
         @submit="handleUpdate" 
       />
     </div>
@@ -69,6 +69,7 @@ onMounted(() => {
   const found = categories.value.find(c => c.id === categoryId.value)
   if (found) {
     initialData.value = {
+      id: found.id,
       name: found.name,
       code: found.code,
       parent_id: found.parent_id || null,
@@ -79,13 +80,21 @@ onMounted(() => {
   }
 })
 
-const handleUpdate = (data) => {
-  const success = updateCategory(categoryId.value, data)
-  if (success) {
-    showAlert(`Category "${data.name}" updated successfully!`, "Updated", "success")
-    router.push('/categories')
-  } else {
-    showAlert("Could not update category. The record may no longer exist.", "Error", "error")
+const saving = ref(false)
+
+const handleUpdate = async (data) => {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await updateCategory(categoryId.value, data)
+    await router.push('/categories')
+    await showAlert(`Category "${data.name}" updated successfully.`, 'Saved', 'success')
+  } catch (error) {
+    if (error?.statusCode !== 401) {
+      await showAlert(error?.message || 'Try again.', 'Could Not Update Category', 'error')
+    }
+  } finally {
+    saving.value = false
   }
 }
 </script>

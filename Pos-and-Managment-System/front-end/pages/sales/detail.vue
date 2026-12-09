@@ -349,7 +349,13 @@ const openReturnModal = () => {
   showReturnModal.value = true
 }
 
-const refund = computed(() => refundPreview(returnItemsState.value, sale.value?.exchange_rate ?? 0))
+const refund = computed(() => {
+  const invoice = sale.value
+  return refundPreview(returnItemsState.value, invoice?.exchange_rate ?? 0, invoice ? {
+    paid: invoice.amount_paid ?? invoice.total,
+    refunded: invoice.returned_total ?? 0
+  } : undefined)
+})
 const canReturn = computed(() => {
   const lines = returnLines(returnItemsState.value)
   return lines.length > 0 && returnItemsState.value.every(item => Number(item.returnQty) <= item.maxReturnable)

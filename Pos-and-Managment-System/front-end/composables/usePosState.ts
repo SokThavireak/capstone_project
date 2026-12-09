@@ -1,5 +1,6 @@
-import { storeConfig } from '~/config/store.config'
 import { useApi } from './useApi'
+import { usePosSession } from './usePosSession'
+
 
 export interface Unit {
   id: number
@@ -172,38 +173,13 @@ export interface StoreSettings {
   abaName2?: string
 }
 
-export const defaultStoreSettings: StoreSettings = {
-  nameEn: storeConfig.identity.nameEn,
-  nameKh: storeConfig.identity.nameKm,
-  tagline: storeConfig.identity.tagline,
-  logo: storeConfig.identity.logo,
-  address: storeConfig.contact.addressKm,
-  phone: storeConfig.contact.phone,
-  telegram: storeConfig.contact.telegram,
-  taxId: storeConfig.contact.taxId,
-  footerNote: storeConfig.invoice.footerNote,
-  printFormat: (storeConfig.invoice.defaultFormat.toLowerCase() as 'a5' | '80mm') || 'a5',
-  cashierName: 'Staff',
-  exchangeRate: 4050
-}
-
 export const usePosState = () => {
   const api = useApi()
 
-  const storeSettings = useState<StoreSettings>('pos_store_settings', () => ({ ...defaultStoreSettings }))
-  const activeCompletedInvoice = useState<any>('pos_active_completed_invoice', () => null)
-  const currentUser = useState<SystemUser | null>('pos_current_user', () => null)
-  const isLoading = useState<boolean>('pos_is_loading', () => false)
-
-  const units = useState<Unit[]>('pos_shared_units', () => [])
-  const categories = useState<Category[]>('pos_shared_categories', () => [])
-  const colors = useState<ColorItem[]>('pos_shared_colors', () => [])
-  const products = useState<Product[]>('pos_shared_products', () => [])
-  const sales = useState<SaleRecord[]>('pos_shared_sales', () => [])
-  const adjustments = useState<Adjustment[]>('pos_shared_adjustments', () => [])
-  const users = useState<SystemUser[]>('pos_shared_users', () => [])
-  const groups = useState<SystemGroup[]>('pos_shared_groups', () => [])
-  const activityLogs = useState<ActivityLog[]>('pos_shared_activity_logs', () => [])
+  const {
+    clearSessionData, storeSettings, activeCompletedInvoice, currentUser, isLoading,
+    units, categories, colors, products, sales, adjustments, users, groups, activityLogs
+  } = usePosSession()
 
   const receiptCodeFormat = useState<'barcode' | 'qr' | 'both'>('pos_receipt_code_format', () => {
     if (import.meta.client) {
@@ -221,17 +197,6 @@ export const usePosState = () => {
     })
   }
 
-  function clearSessionData() {
-    currentUser.value = null
-    users.value = []
-    groups.value = []
-    activityLogs.value = []
-    sales.value = []
-    adjustments.value = []
-    activeCompletedInvoice.value = null
-    storeSettings.value.cashierName = 'Staff'
-  }
-
   // --- Auth ---
   const fetchMe = async () => {
     try {
@@ -241,7 +206,6 @@ export const usePosState = () => {
       storeSettings.value.cashierName = res.user.name
       return res.user
     } catch (error) {
-      clearSessionData()
       if ((error as { statusCode?: number }).statusCode !== 401) throw error
       return null
     }
@@ -262,7 +226,7 @@ export const usePosState = () => {
     phone?: string
     password: string
   }) => {
-    return await api.post('/auth/register', payload)
+    return await api.post<{ message: string }>('/auth/register', payload)
   }
 
   const logout = async () => {
@@ -513,6 +477,11 @@ export const usePosState = () => {
     return true
   }
 
+  const deleteGroup = async (id: number) => {
+    await api.del(`/groups/${id}`)
+    groups.value = groups.value.filter(group => group.id !== id)
+  }
+
   const logActivity = async (_action: string, _description: string) => {
     // Activity logs are recorded server-side per write; no-op on client
   }
@@ -566,6 +535,7 @@ export const usePosState = () => {
     updateUser,
     deleteUser,
     addGroup,
-    updateGroup
+    updateGroup,
+    deleteGroup
   }
 }

@@ -29,6 +29,7 @@
         <div class="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] text-stone-500 dark:text-stone-400">
           <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"></span>
           <span class="truncate">Terminal 01</span>
+          <span v-if="staffName" class="truncate" :title="staffName">{{ staffName }}</span>
           <span class="hidden sm:inline text-stone-300 dark:text-stone-700">|</span>
           <span class="hidden sm:inline font-mono text-[10px]">Catalog: {{ productsCount }}</span>
         </div>
@@ -122,6 +123,7 @@ defineProps<{
   productsCount: number
   exchangeRate: number
   salesCount: number
+  staffName?: string
 }>()
 
 defineEmits<{
