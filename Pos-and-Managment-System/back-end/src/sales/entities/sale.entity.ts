@@ -20,6 +20,9 @@ export class Sale {
   @Column({ name: 'idempotency_key', type: 'varchar', nullable: true })
   idempotencyKey: string | null;
 
+  @Column({ name: 'payload_hash', type: 'varchar', length: 64, nullable: true })
+  payloadHash: string | null;
+
   @Column({ name: 'order_type', default: 'direct' })
   orderType: string; // 'direct' | 'tailoring'
 

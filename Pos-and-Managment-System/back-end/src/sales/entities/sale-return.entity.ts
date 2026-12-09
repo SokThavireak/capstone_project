@@ -30,6 +30,12 @@ export class SaleReturn {
   @Column({ name: 'actor_name' })
   actorName: string;
 
+  @Column({ name: 'idempotency_key', type: 'varchar', length: 128, nullable: true })
+  idempotencyKey: string | null;
+
+  @Column({ name: 'payload_hash', type: 'varchar', length: 64, nullable: true })
+  payloadHash: string | null;
+
   @OneToMany(() => SaleReturnLine, (l) => l.saleReturn, {
     cascade: true,
     eager: true,

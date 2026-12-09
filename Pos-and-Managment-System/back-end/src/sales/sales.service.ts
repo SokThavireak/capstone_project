@@ -7,12 +7,14 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import Decimal from 'decimal.js';
+import { createHash } from 'node:crypto';
 import { Sale } from './entities/sale.entity';
 import { SaleLine } from './entities/sale-line.entity';
 import { SaleReturn } from './entities/sale-return.entity';
 import { SaleReturnLine } from './entities/sale-return-line.entity';
 import { Product } from '../catalog/entities/product.entity';
 import { StockMovement } from '../adjustments/entities/stock-movement.entity';
+import { StoreSetting } from '../settings/entities/store-setting.entity';
 import { User } from '../users/entities/user.entity';
 import { AuditService } from '../audit/audit.service';
 import { businessDateRange } from '../common/business-date-range';
@@ -51,7 +53,31 @@ export class SalesService {
   async createSale(dto: CreateSaleDto, actor: User, headerIdemKey?: string) {
     const idempotencyKey = (dto.idempotency_key || headerIdemKey || '').trim() || null;
     const paymentMethod = dto.payment_method || 'cash';
-    const exchangeRate = new Decimal(dto.exchange_rate ?? 4050);
+    const payloadHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          items: dto.items.map((i) => ({
+            product_id: i.product_id,
+            quantity: new Decimal(i.quantity).toFixed(4),
+            discount: new Decimal(i.discount ?? 0).toFixed(4),
+            discountType: i.discountType || 'percent',
+          })),
+          global_discount: new Decimal(dto.global_discount ?? 0).toFixed(4),
+          global_discount_type: dto.global_discount_type || 'percent',
+          customer_name: dto.customer_name?.trim() || '',
+          customer_phone: dto.customer_phone?.trim() || '',
+          order_type: dto.order_type || 'direct',
+          pickup_date: dto.pickup_date || null,
+          tailoring_note: dto.tailoring_note || null,
+          payment_method: paymentMethod,
+          khqr_confirmed: Boolean(dto.khqr_confirmed),
+          cash_tendered_usd: dto.cash_tendered_usd ?? null,
+          cash_tendered_khr: dto.cash_tendered_khr ?? null,
+          expected_total_usd: dto.expected_total_usd ?? null,
+          exchange_rate: dto.exchange_rate ?? null,
+        }),
+      )
+      .digest('hex');
 
     const savedSale = await this.dataSource.transaction(async (manager) => {
       if (idempotencyKey) {
@@ -64,7 +90,26 @@ export class SalesService {
           where: { cashierId: actor.id, idempotencyKey },
           relations: ['items'],
         });
-        if (existingInTx) return existingInTx;
+        if (existingInTx) {
+          if (existingInTx.payloadHash && existingInTx.payloadHash !== payloadHash) {
+            throw new ConflictException(
+              'Idempotency key has already been used with a different checkout payload',
+            );
+          }
+          return existingInTx;
+        }
+      }
+
+      const settingRow = await manager.findOne(StoreSetting, {
+        where: { key: 'exchange_rate' },
+      });
+      const exchangeRate = new Decimal(
+        settingRow?.value || process.env.DEFAULT_EXCHANGE_RATE || 4050,
+      );
+      if (dto.exchange_rate !== undefined && !new Decimal(dto.exchange_rate).eq(exchangeRate)) {
+        throw new ConflictException(
+          `Store exchange rate is ${exchangeRate.toFixed(0)} KHR/USD. Please refresh and confirm the updated rate before payment.`,
+        );
       }
 
       if (idempotencyKey && idempotencyKey.length > 128) {
@@ -176,15 +221,26 @@ export class SalesService {
       const lineAllocations = allocateUSD(globalDiscAmount, roundedLines);
       const netLineTotals = roundedLines.map((line, index) => line.minus(lineAllocations[index]));
 
-      // Validate cash tender
-      const tenderedUsd = new Decimal(dto.cash_tendered_usd ?? (paymentMethod === 'cash' ? grandTotal : 0));
+      // Validate cash tender (omitted currency amounts default to 0; never fabricate tender)
+      const tenderedUsd = new Decimal(dto.cash_tendered_usd ?? 0);
       const tenderedKhr = new Decimal(dto.cash_tendered_khr ?? 0);
       let changeUsd = new Decimal(0);
       let changeKhr = new Decimal(0);
 
       if (paymentMethod === 'cash') {
+        if (
+          !tenderedUsd.isFinite() ||
+          !tenderedKhr.isFinite() ||
+          tenderedUsd.isNegative() ||
+          tenderedKhr.isNegative()
+        ) {
+          throw new BadRequestException('Invalid cash tender amount');
+        }
+        if (grandTotal.gt(0) && tenderedUsd.isZero() && tenderedKhr.isZero()) {
+          throw new BadRequestException('Cash tender is required for cash payment');
+        }
         const totalTenderedUsd = tenderedUsd.plus(tenderedKhr.div(exchangeRate));
-        if (totalTenderedUsd.plus('0.005').lessThan(grandTotal)) {
+        if (totalTenderedUsd.plus('0.0001').lessThan(grandTotal)) {
           throw new BadRequestException(
             `Insufficient cash tender: total is $${grandTotal.toFixed(2)}, tendered $${totalTenderedUsd.toFixed(2)}`,
           );
@@ -207,6 +263,7 @@ export class SalesService {
       const sale = manager.create(Sale, {
         referenceNo,
         idempotencyKey,
+        payloadHash,
         orderType,
         pickupDate: dto.pickup_date || null,
         tailoringNote: dto.tailoring_note || null,
@@ -365,6 +422,18 @@ export class SalesService {
     await this.dataSource.transaction(async manager => {
       const sale = await manager.findOne(Sale, { where: { id }, loadEagerRelations: false });
       if (!sale) throw new NotFoundException('Invoice not found');
+      const rank: Record<string, number> = {
+        pending: 1,
+        in_progress: 2,
+        ready: 3,
+        delivered: 4,
+        completed: 4,
+      };
+      if ((rank[dto.fulfillment_status] ?? 0) < (rank[sale.fulfillmentStatus] ?? 0)) {
+        throw new BadRequestException(
+          `Cannot transition fulfillment status backward from ${sale.fulfillmentStatus} to ${dto.fulfillment_status}`,
+        );
+      }
       await manager.update(Sale, id, { fulfillmentStatus: dto.fulfillment_status });
       await this.auditService.log({
         actorId: actor.id,
@@ -399,8 +468,39 @@ export class SalesService {
     return { recorded: true, reference_no: sale.referenceNo };
   }
 
-  async createReturn(saleId: number, dto: CreateReturnDto, actor: User) {
+  async createReturn(
+    saleId: number,
+    dto: CreateReturnDto,
+    actor: User,
+    headerIdemKey?: string,
+  ) {
+    const idempotencyKey =
+      (dto.idempotency_key || headerIdemKey || '').trim() || null;
+    if (idempotencyKey && idempotencyKey.length > 128) {
+      throw new BadRequestException('Refund operation key cannot exceed 128 characters');
+    }
+    const sortedItems = [...dto.items].sort((a, b) => a.sale_line_id - b.sale_line_id);
+    const payloadHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          saleId,
+          items: sortedItems.map((i) => ({
+            sale_line_id: i.sale_line_id,
+            quantity: new Decimal(i.quantity).toFixed(4),
+          })),
+          reason: dto.reason?.trim() || '',
+        }),
+      )
+      .digest('hex');
+
     const result = await this.dataSource.transaction(async (manager) => {
+      if (idempotencyKey) {
+        await manager.query(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+          [`return:${saleId}:${idempotencyKey}`],
+        );
+      }
+
       const sale = await manager
         .createQueryBuilder(Sale, 's')
         .setLock('pessimistic_write')
@@ -414,6 +514,24 @@ export class SalesService {
         .where('sl.saleId = :saleId', { saleId })
         .orderBy('sl.id', 'ASC')
         .getMany();
+
+      if (idempotencyKey) {
+        const existingReturn = await manager.findOne(SaleReturn, {
+          where: { saleId, idempotencyKey },
+        });
+        if (existingReturn) {
+          if (existingReturn.payloadHash && existingReturn.payloadHash !== payloadHash) {
+            throw new ConflictException(
+              'Refund operation key has already been used with a different payload',
+            );
+          }
+          return {
+            sale: this.mapSale(sale),
+            return_id: existingReturn.id,
+            total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
+          };
+        }
+      }
 
       const lineMap = new Map(sale.items.map((l) => [l.id, l]));
       const amountPaid = new Decimal(sale.amountPaid);
@@ -477,6 +595,8 @@ export class SalesService {
           reason: dto.reason?.trim() || 'Customer return',
           actorId: actor.id,
           actorName: actor.name,
+          idempotencyKey,
+          payloadHash,
         }),
       );
 

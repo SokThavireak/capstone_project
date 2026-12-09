@@ -102,20 +102,60 @@ export class AuthService {
     });
 
     if (!user) {
+      await this.auditService.log({
+        actorId: null,
+        userName: 'Anonymous',
+        action: 'LOGIN_FAILED',
+        entityType: 'auth',
+        outcome: 'failed',
+        reasonCode: 'INVALID_CREDENTIALS',
+        description: 'Failed login attempt (unknown username or email)',
+      });
       throw new UnauthorizedException('Invalid username or password');
     }
 
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
+      await this.auditService.log({
+        actorId: null,
+        userName: 'Anonymous',
+        action: 'LOGIN_FAILED',
+        entityType: 'auth',
+        outcome: 'failed',
+        reasonCode: 'INVALID_CREDENTIALS',
+        description: 'Failed login attempt (invalid password)',
+      });
       throw new UnauthorizedException('Invalid username or password');
     }
 
     if (user.statusId === 2) {
+      await this.auditService.log({
+        actorId: user.id,
+        userName: user.name,
+        actorRole: user.group?.code || null,
+        action: 'LOGIN_FAILED',
+        entityType: 'user',
+        entityId: user.id,
+        outcome: 'denied',
+        reasonCode: 'ACCOUNT_PENDING',
+        description: `Blocked login for pending staff account ${user.username}`,
+      });
       throw new UnauthorizedException(
         'Your account is pending administrator approval.',
       );
     }
     if (user.statusId !== 1) {
+      await this.auditService.log({
+        actorId: user.id,
+        userName: user.name,
+        actorRole: user.group?.code || null,
+        action: 'LOGIN_FAILED',
+        entityType: 'user',
+        entityId: user.id,
+        outcome: 'denied',
+        reasonCode: 'ACCOUNT_INACTIVE',
+        description: `Blocked login for inactive staff account ${user.username}`,
+      });
       throw new UnauthorizedException('Your account is inactive.');
     }
     if (!user.group || user.group.status !== 1) {

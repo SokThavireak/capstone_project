@@ -217,13 +217,35 @@ useHead({
 const { toggleSidebar } = useLayoutState()
 const {
   products, categories, colors, sales, createSale, refreshCatalog, recordInvoicePrint,
-  receiptCodeFormat, storeSettings, currentUser, activeCompletedInvoice
+  receiptCodeFormat, storeSettings, currentUser, activeCompletedInvoice,
+  fetchExchangeRate, updateExchangeRate
 } = usePosState()
 const { showConfirm, showAlert } = useUiAlert()
 
+const PENDING_CHECKOUT_STORAGE_KEY = 'pidan_pending_checkouts_v1'
+const loadPersistedAttempts = () => {
+  if (!import.meta.client) return {}
+  try {
+    const raw = sessionStorage.getItem(PENDING_CHECKOUT_STORAGE_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+const savePersistedAttempts = (attempts) => {
+  if (!import.meta.client) return
+  try {
+    if (Object.keys(attempts).length === 0) {
+      sessionStorage.removeItem(PENDING_CHECKOUT_STORAGE_KEY)
+    } else {
+      sessionStorage.setItem(PENDING_CHECKOUT_STORAGE_KEY, JSON.stringify(attempts))
+    }
+  } catch {}
+}
+
 const headerRef = ref(null)
 const tenderRef = ref(null)
-const checkoutAttempts = useState('pos_checkout_attempts', () => ({}))
+const checkoutAttempts = useState('pos_checkout_attempts', () => loadPersistedAttempts())
 const pendingCheckout = computed(() => checkoutAttempts.value[currentUser.value?.id])
 const orderNotice = ref('')
 
@@ -236,7 +258,7 @@ const activeCategory = ref('all')
 const activeColorFilter = ref('')
 
 // Exchange Rate
-const exchangeRate = ref(4100)
+const exchangeRate = ref(storeSettings.value.exchangeRate || 4050)
 
 // Pinned Products Set
 const pinnedProductIds = ref(new Set([1, 2]))
@@ -464,10 +486,15 @@ const openRateModal = () => {
   showRateModal.value = true
 }
 
-const saveExchangeRate = (newRate) => {
+const saveExchangeRate = async (newRate) => {
   if (pendingCheckout.value) return
-  exchangeRate.value = newRate
-  showAlert(`Exchange rate set to ៛${newRate.toLocaleString()} per $1`, "Updated", "success")
+  try {
+    const saved = await updateExchangeRate(newRate)
+    exchangeRate.value = saved
+    showAlert(`Exchange rate set to ៛${saved.toLocaleString()} per $1`, "Updated", "success")
+  } catch (err) {
+    showAlert(err?.message || 'Only administrators can update the store exchange rate.', 'Exchange Rate Update Failed', 'error')
+  }
 }
 
 // Barcode Scan Handler
@@ -534,7 +561,15 @@ const onGlobalKeydown = (e) => {
   scanTimer = setTimeout(() => { scanBuffer = '' }, 150)
 }
 
-onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
+onMounted(async () => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  if (import.meta.client) {
+    checkoutAttempts.value = loadPersistedAttempts()
+  }
+  try {
+    exchangeRate.value = await fetchExchangeRate()
+  } catch {}
+})
 onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 // Process Checkout & Settlement
@@ -570,6 +605,7 @@ const processCheckout = (printFormat, tender) => {
   ).join('')
   const attempt = { key, payload, printFormat }
   checkoutAttempts.value[cashierId] = attempt
+  savePersistedAttempts(checkoutAttempts.value)
   return submitCheckout(cashierId, attempt, false)
 }
 
@@ -587,7 +623,11 @@ const submitCheckout = async (cashierId, attempt, wasRetry) => {
   } catch (error) {
     if (!checkoutMayHaveSaved(error?.statusCode, wasRetry, error?.sessionChanged)) {
       delete checkoutAttempts.value[cashierId]
+      savePersistedAttempts(checkoutAttempts.value)
       await refreshCatalog().catch(() => {})
+      try {
+        exchangeRate.value = await fetchExchangeRate()
+      } catch {}
       for (const item of cart.value) {
         const product = findProduct(item.id)
         if (product) item.price = product.price
@@ -601,6 +641,7 @@ const submitCheckout = async (cashierId, attempt, wasRetry) => {
   }
 
   delete checkoutAttempts.value[cashierId]
+  savePersistedAttempts(checkoutAttempts.value)
   if (currentUser.value?.id !== cashierId) return
   completedInvoice.value = {
     id: sale.id,

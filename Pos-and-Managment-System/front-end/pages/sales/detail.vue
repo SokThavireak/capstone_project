@@ -335,9 +335,17 @@ const triggerPrint = async () => {
 const showReturnModal = ref(false)
 const returnItemsState = ref([])
 const submittingReturn = ref(false)
+const returnOperationKey = ref('')
+
+const getReturnStorageKey = (id) => `pidan_pending_return_${id}`
 
 const openReturnModal = () => {
   if (!sale.value) return
+  if (import.meta.client) {
+    const existingKey = sessionStorage.getItem(getReturnStorageKey(sale.value.id))
+    returnOperationKey.value = existingKey || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+    sessionStorage.setItem(getReturnStorageKey(sale.value.id), returnOperationKey.value)
+  }
   returnItemsState.value = sale.value.items.map(item => {
     return {
       ...item,
@@ -367,12 +375,25 @@ const submitReturn = async () => {
 
   submittingReturn.value = true
   try {
-    const result = await processSaleReturn(invoice.id, returnLines(returnItemsState.value))
+    const result = await processSaleReturn(
+      invoice.id,
+      returnLines(returnItemsState.value),
+      undefined,
+      returnOperationKey.value || undefined
+    )
+    if (import.meta.client) {
+      sessionStorage.removeItem(getReturnStorageKey(invoice.id))
+    }
+    returnOperationKey.value = ''
     loadedSale.value = result.sale
     showReturnModal.value = false
     void refreshCatalog().catch(() => {})
     await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
   } catch (error) {
+    if (error?.statusCode === 400 || error?.statusCode === 409) {
+      if (import.meta.client) sessionStorage.removeItem(getReturnStorageKey(invoice.id))
+      returnOperationKey.value = ''
+    }
     await showAlert(error?.message || 'Try again.', 'Return Failed', 'error')
   } finally {
     submittingReturn.value = false

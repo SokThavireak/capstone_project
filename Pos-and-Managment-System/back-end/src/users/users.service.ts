@@ -98,8 +98,32 @@ export class UsersService {
   }
 
   async updateUser(id: number, dto: UpdateUserDto, actor: User) {
-    const user = await this.userRepo.findOne({ where: { id } });
+    const user = await this.userRepo.findOne({ where: { id }, relations: ['group'] });
     if (!user) throw new NotFoundException('User not found');
+
+    if (user.id === actor.id && dto.status_id !== undefined && dto.status_id !== 1) {
+      throw new BadRequestException('Administrators cannot deactivate their own active account');
+    }
+
+    const isCurrentlyActiveAdmin = user.statusId === 1 && user.group?.code === 'ADMIN';
+    if (isCurrentlyActiveAdmin) {
+      const willBeInactive = dto.status_id !== undefined && dto.status_id !== 1;
+      const targetGroup = dto.group_id !== undefined
+        ? await this.groupRepo.findOne({ where: { id: dto.group_id } })
+        : user.group;
+      const willLoseAdminRole = targetGroup && targetGroup.code !== 'ADMIN';
+      if (willBeInactive || willLoseAdminRole) {
+        const activeAdmins = await this.userRepo
+          .createQueryBuilder('u')
+          .innerJoin('u.group', 'g')
+          .where('u.statusId = 1')
+          .andWhere('g.code = :code', { code: 'ADMIN' })
+          .getCount();
+        if (activeAdmins <= 1) {
+          throw new BadRequestException('Cannot remove or deactivate the final active administrator');
+        }
+      }
+    }
     const revokeSessions =
       (dto.group_id !== undefined && dto.group_id !== user.groupId) ||
       (dto.status_id !== undefined && dto.status_id !== user.statusId) ||

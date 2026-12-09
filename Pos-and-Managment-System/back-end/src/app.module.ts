@@ -12,6 +12,7 @@ import { SalesModule } from './sales/sales.module';
 import { AdjustmentsModule } from './adjustments/adjustments.module';
 import { ReportsModule } from './reports/reports.module';
 import { AuditModule } from './audit/audit.module';
+import { SettingsModule } from './settings/settings.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { AuditModule } from './audit/audit.module';
     SalesModule,
     AdjustmentsModule,
     ReportsModule,
+    SettingsModule,
   ],
   controllers: [HealthController],
   providers: [

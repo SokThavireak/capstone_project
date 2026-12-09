@@ -23,12 +23,24 @@ export class ReportsController {
 
   @Get('dashboard')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
-  dashboard(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.reportsService.getDashboard(from, to);
+  async dashboard(
+    @CurrentUser() actor: User,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const summary = await this.reportsService.getDashboard(from, to);
+    if (actor.group?.code === 'CASHIER') {
+      return {
+        ...summary,
+        cost: null,
+        margin: null,
+      };
+    }
+    return summary;
   }
 
   @Post('export/:type')
-  @Roles('ADMIN', 'AUDITOR', 'CASHIER')
+  @Roles('ADMIN', 'AUDITOR')
   createExport(
     @Param('type') type: 'sales' | 'inventory' | 'adjustments',
     @CurrentUser() actor: User,
@@ -39,13 +51,13 @@ export class ReportsController {
   }
 
   @Get('exports')
-  @Roles('ADMIN', 'AUDITOR', 'CASHIER')
+  @Roles('ADMIN', 'AUDITOR')
   listExports() {
     return this.reportsService.listExports();
   }
 
   @Get('exports/:id/download')
-  @Roles('ADMIN', 'AUDITOR', 'CASHIER')
+  @Roles('ADMIN', 'AUDITOR')
   async downloadExport(
     @Param('id', ParseIntPipe) id: number,
     @Res() res: Response,

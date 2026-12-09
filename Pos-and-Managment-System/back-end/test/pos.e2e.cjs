@@ -108,6 +108,7 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   }));
   assert.equal(registration.status_id, 2);
 
+  await read(request('/settings/exchange-rate', 'PUT', { exchange_rate: 4100 }));
   const product = await read(request('/products', 'POST', {
     code: 'TEST-SILK', name: 'Test silk', price: 45, stock: 10, unit: 'm',
   }));
@@ -187,7 +188,9 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const updatedStaff = await read(request(`/users/${staff.id}`, 'PUT', { group_id: auditorGroup.id }));
   assert.equal(updatedStaff.role, 'AUDITOR');
   assert.equal((await request('/auth/me', 'GET', undefined, { Cookie: staffCookie })).status, 401);
-  const freshLogin = await read(request('/auth/login', 'POST', { username: staff.username, password }));
+  const freshLoginRes = await request('/auth/login', 'POST', { username: staff.username, password });
+  const auditorCookie = freshLoginRes.headers.get('set-cookie').split(';')[0];
+  const freshLogin = await read(freshLoginRes);
   assert.equal(freshLogin.user.role, 'AUDITOR');
 
   // Exercise upgrading a database whose last invoice came from the old numbering scheme.
@@ -262,7 +265,7 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
     code: `TEST-CHECKOUT-${suffix}`, name: 'Test fabric', price: 10, stock: 2, unit: 'm',
   }))));
   const concurrentSales = await Promise.all(products.map(item => read(request('/sales', 'POST', {
-    items: [{ product_id: item.id, quantity: 1 }], payment_method: 'cash',
+    items: [{ product_id: item.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 10,
   }))));
   assert.deepEqual(
     concurrentSales.map(order => order.reference_no).sort(),
@@ -279,6 +282,7 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   }))));
   const roundingSale = await read(request('/sales', 'POST', {
     items: smallProducts.map(item => ({ product_id: item.id, quantity: 1 })),
+    cash_tendered_usd: 1.01,
   }));
   const roundingReturn = await read(request(`/sales/${roundingSale.id}/returns`, 'POST', {
     items: roundingSale.items.map(item => ({ sale_line_id: item.saleLineId, quantity: 1 })),
@@ -290,12 +294,13 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const discountedSale = await read(request('/sales', 'POST', {
     items: [{ product_id: penny.id, quantity: 1 }, { product_id: penny.id, quantity: 1 }],
     global_discount: 50,
+    cash_tendered_usd: 0.01,
   }));
   assert.equal(discountedSale.total, 0.01);
   discountedSale.items.forEach(item => assert.equal(item.net_line_total, 0.01 - item.order_discount_allocated));
 
   const remnant = await read(request('/products', 'POST', { code: 'REMNANT', name: 'Remnant', price: 0.005, stock: 6 }));
-  const remnantSale = await read(request('/sales', 'POST', { items: [{ product_id: remnant.id, quantity: 6 }] }));
+  const remnantSale = await read(request('/sales', 'POST', { items: [{ product_id: remnant.id, quantity: 6 }], cash_tendered_usd: 0.03 }));
   const remnantPath = `/sales/${remnantSale.id}/returns`;
   const remnantLine = { sale_line_id: remnantSale.items[0].saleLineId, quantity: 1 };
   assert.equal((await request(remnantPath, 'POST', { items: [remnantLine, remnantLine] })).status, 400);
@@ -315,12 +320,43 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal((await read(request(`/products/${smallProducts[0].id}`))).stock, 2);
   const khqrKey = { 'Idempotency-Key': randomUUID() };
   const confirmedPayment = {
-    items: [{ product_id: smallProducts[0].id, quantity: 1 }], payment_method: 'khqr', khqr_confirmed: true,
+    items: [{ product_id: smallProducts[0].id, quantity: 1 }], payment_method: 'khqr', khqr_confirmed: true, expected_total_usd: 0.34,
   };
-  const khqr = await read(request('/sales', 'POST', { ...confirmedPayment, expected_total_usd: 0.34 }, khqrKey));
+  const khqr = await read(request('/sales', 'POST', confirmedPayment, khqrKey));
   assert.equal(khqr.amount_paid, 0.34);
   assert.equal(khqr.khqr_confirmed, true);
   assert.equal((await read(request('/sales', 'POST', confirmedPayment, khqrKey))).id, khqr.id);
+  // P0.1: Reusing checkout key with a different payload must return 409 Conflict
+  assert.equal((await request('/sales', 'POST', { ...confirmedPayment, customer_name: 'Changed' }, khqrKey)).status, 409);
+
+  // P0.3 & P0.4: Authoritative exchange rate and cash tender integrity
+  await read(request('/settings/exchange-rate', 'PUT', { exchange_rate: 4100 }));
+  assert.equal((await request('/settings/exchange-rate', 'PUT', { exchange_rate: 4200 }, { Cookie: auditorCookie })).status, 403);
+  const p10 = await read(request('/products', 'POST', { code: 'P0-SILK', name: 'P0 Silk', price: 10, stock: 10, unit: 'm' }));
+  assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash' })).status, 400);
+  assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 5 })).status, 400);
+  assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 10, exchange_rate: 3600 })).status, 409);
+  const khrOnlySale = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41000,
+  }));
+  assert.equal(khrOnlySale.cash_tendered_usd, 0);
+  assert.equal(khrOnlySale.cash_tendered_khr, 41000);
+  assert.equal(khrOnlySale.change_usd, 0);
+  const mixedSale = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 2 }], payment_method: 'cash', cash_tendered_usd: 5, cash_tendered_khr: 61500,
+  }));
+  assert.equal(mixedSale.change_usd, 0);
+
+  // P0.2: Refund idempotency (5 identical requests => 1 refund; different payload => 409; new key => 2nd refund)
+  const retKey = { 'Idempotency-Key': randomUUID() };
+  const retBody = { items: [{ sale_line_id: mixedSale.items[0].saleLineId, quantity: 1 }] };
+  const retReplays = await Promise.all(Array.from({ length: 5 }, () => read(request(`/sales/${mixedSale.id}/returns`, 'POST', retBody, retKey))));
+  assert.equal(new Set(retReplays.map(r => r.return_id)).size, 1);
+  assert.equal((await read(request(`/sales/${mixedSale.id}`))).returned_total, 10);
+  assert.equal((await request(`/sales/${mixedSale.id}/returns`, 'POST', { items: [{ sale_line_id: mixedSale.items[0].saleLineId, quantity: 0.5 }] }, retKey)).status, 409);
+  const secondRet = await read(request(`/sales/${mixedSale.id}/returns`, 'POST', retBody, { 'Idempotency-Key': randomUUID() }));
+  assert.equal(secondRet.total_refund, 10);
+  assert.equal((await read(request(`/sales/${mixedSale.id}`))).returned_total, 20);
 
   const service = await read(request('/products', 'POST', { code: 'TAILORING', name: 'Tailoring', price: 25, is_service: 1 }));
   const tailoring = await read(request('/sales', 'POST', {

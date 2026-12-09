@@ -137,6 +137,10 @@ export class CreateReturnDto {
   @IsString()
   @IsOptional()
   reason?: string;
+
+  @IsString()
+  @IsOptional()
+  idempotency_key?: string;
 }
 
 export class UpdateFulfillmentDto {

@@ -76,8 +76,9 @@ export class SalesController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreateReturnDto,
     @CurrentUser() actor: User,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.salesService.createReturn(id, dto, actor);
+    return this.salesService.createReturn(id, dto, actor, idempotencyKey);
   }
 
   @Post(':id/print-request')

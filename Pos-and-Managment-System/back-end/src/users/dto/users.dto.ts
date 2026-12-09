@@ -1,5 +1,6 @@
 import {
   IsEmail,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -34,6 +35,7 @@ export class CreateUserDto {
 
   @Type(() => Number)
   @IsInt()
+  @IsIn([0, 1, 2])
   @IsOptional()
   status_id?: number;
 }
@@ -67,6 +69,7 @@ export class UpdateUserDto {
 
   @Type(() => Number)
   @IsInt()
+  @IsIn([0, 1, 2])
   @IsOptional()
   status_id?: number;
 }

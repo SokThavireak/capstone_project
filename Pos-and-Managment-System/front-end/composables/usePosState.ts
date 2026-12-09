@@ -411,14 +411,32 @@ export const usePosState = () => {
     return updated
   }
 
+  const fetchExchangeRate = async () => {
+    const res = await api.get<{ exchange_rate: number }>('/settings/exchange-rate')
+    storeSettings.value.exchangeRate = res.exchange_rate
+    return res.exchange_rate
+  }
+
+  const updateExchangeRate = async (exchangeRate: number) => {
+    const res = await api.put<{ exchange_rate: number }>('/settings/exchange-rate', {
+      exchange_rate: exchangeRate
+    })
+    storeSettings.value.exchangeRate = res.exchange_rate
+    return res.exchange_rate
+  }
+
   const processSaleReturn = async (
     saleId: number | string,
     returnedItems: { sale_line_id: number; quantity: number }[],
-    reason?: string
+    reason?: string,
+    idempotencyKey?: string
   ) => {
+    const headers: Record<string, string> = {}
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
     const res = await api.post<{ sale: SaleRecord; return_id: number; total_refund: number }>(
       `/sales/${saleId}/returns`,
-      { items: returnedItems, reason }
+      { items: returnedItems, reason },
+      headers
     )
     const idx = sales.value.findIndex((s) => String(s.id) === String(saleId))
     if (idx !== -1) sales.value[idx] = res.sale
@@ -528,6 +546,8 @@ export const usePosState = () => {
     fetchSale,
     recordInvoicePrint,
     updateFulfillment,
+    fetchExchangeRate,
+    updateExchangeRate,
     processSaleReturn,
     addAdjustment,
     reverseAdjustment,
