@@ -28,6 +28,8 @@ import {
 } from './dto/sales.dto';
 
 const usd = (amount: Decimal) => amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+const khr100 = (amount: Decimal) =>
+  amount.div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100);
 
 function allocateUSD(total: Decimal, weights: Decimal[]): Decimal[] {
   const weightTotal = weights.reduce((sum, weight) => sum.plus(weight), new Decimal(0));
@@ -217,7 +219,9 @@ export class SalesService {
       globalDiscAmount = usd(globalDiscAmount);
 
       const grandTotal = usd(Decimal.max(0, afterItemDiscounts.minus(globalDiscAmount)));
-      const totalKHR = grandTotal.times(exchangeRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+      const rawTotalKhr = grandTotal.times(exchangeRate);
+      const totalKHR = khr100(rawTotalKhr);
+      const khrRoundingAdjustment = totalKHR.minus(rawTotalKhr);
 
       if (dto.expected_total_usd !== undefined && !grandTotal.eq(dto.expected_total_usd)) {
         throw new ConflictException('The order total changed. Review the updated prices before recording payment.');
@@ -247,25 +251,44 @@ export class SalesService {
         if (grandTotal.gt(0) && tenderedUsd.isZero() && tenderedKhr.isZero()) {
           throw new BadRequestException('Cash tender is required for cash payment');
         }
-        const totalTenderedKhr = tenderedUsd.times(exchangeRate).plus(tenderedKhr);
-        if (totalTenderedKhr.lessThan(totalKHR)) {
-          throw new BadRequestException(
-            `Insufficient cash tender: total is $${grandTotal.toFixed(2)} (៛${totalKHR.toFixed(0)}), tendered ៛${totalTenderedKhr.toFixed(0)}`,
-          );
-        }
-        const excessKhr = Decimal.max(0, totalTenderedKhr.minus(totalKHR));
-        if (excessKhr.gt(0)) {
-          if (changeCurrency === 'USD') {
-            if (!excessKhr.mod(41).isZero()) {
-              throw new BadRequestException(
-                `Exact change of ៛${excessKhr.toFixed(0)} cannot be represented in USD cents; select KHR change instead.`,
-              );
+        if (tenderedKhr.isZero()) {
+          if (tenderedUsd.lessThan(grandTotal)) {
+            throw new BadRequestException(
+              `Insufficient cash tender: total is $${grandTotal.toFixed(2)}, tendered $${tenderedUsd.toFixed(2)}`,
+            );
+          }
+          const excessUsd = Decimal.max(0, tenderedUsd.minus(grandTotal));
+          if (excessUsd.gt(0)) {
+            if (changeCurrency === 'USD') {
+              changeUsd = usd(excessUsd);
+              changeKhr = new Decimal(0);
+            } else {
+              changeUsd = new Decimal(0);
+              changeKhr = khr100(excessUsd.times(exchangeRate));
             }
-            changeUsd = excessKhr.div(exchangeRate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-            changeKhr = new Decimal(0);
-          } else {
-            changeUsd = new Decimal(0);
-            changeKhr = excessKhr.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+          }
+        } else {
+          const payableKhr = totalKHR.gt(0) ? totalKHR : rawTotalKhr;
+          const totalTenderedKhr = tenderedUsd.times(exchangeRate).plus(tenderedKhr);
+          if (totalTenderedKhr.lessThan(payableKhr)) {
+            throw new BadRequestException(
+              `Insufficient cash tender: total is $${grandTotal.toFixed(2)} (៛${payableKhr.toFixed(0)}), tendered ៛${totalTenderedKhr.toFixed(0)}`,
+            );
+          }
+          const excessKhr = Decimal.max(0, totalTenderedKhr.minus(payableKhr));
+          if (excessKhr.gt(0)) {
+            if (changeCurrency === 'USD') {
+              if (!excessKhr.mod(41).isZero()) {
+                throw new BadRequestException(
+                  `Exact change of ៛${excessKhr.toFixed(0)} cannot be represented in USD cents; select KHR change instead.`,
+                );
+              }
+              changeUsd = usd(excessKhr.div(exchangeRate));
+              changeKhr = new Decimal(0);
+            } else {
+              changeUsd = new Decimal(0);
+              changeKhr = khr100(excessKhr);
+            }
           }
         }
       }
@@ -292,6 +315,8 @@ export class SalesService {
         total: grandTotal.toFixed(4),
         exchangeRate: exchangeRate.toFixed(4),
         totalKHR: totalKHR.toFixed(0),
+        rawTotalKhr: rawTotalKhr.toFixed(2),
+        khrRoundingAdjustment: khrRoundingAdjustment.toFixed(2),
         cashTenderedUsd: tenderedUsd.toFixed(4),
         cashTenderedKhr: tenderedKhr.toFixed(2),
         changeUsd: changeUsd.toFixed(4),
@@ -1003,6 +1028,8 @@ export class SalesService {
       grand_total: total,
       exchange_rate: Number(s.exchangeRate),
       totalKHR: Number(s.totalKHR),
+      raw_total_khr: s.rawTotalKhr !== null && s.rawTotalKhr !== undefined ? Number(s.rawTotalKhr) : Number(s.totalKHR),
+      khr_rounding_adjustment: Number(s.khrRoundingAdjustment || 0),
       cash_tendered_usd: Number(s.cashTenderedUsd),
       cash_tendered_khr: Number(s.cashTenderedKhr),
       change_usd: Number(s.changeUsd),

@@ -32,18 +32,26 @@ describe('POS Pricing & Return Math', () => {
     expect(r1.plus(r2).plus(r3).toNumber()).toBe(10.0);
   });
 
-  it('calculates 1.5m @ $45/m @ 4100 KHR/USD ($67.50 / 276,750 KHR, $70 cash -> $2.50 change) and 0.5m partial return ($22.50)', () => {
+  it('calculates 1.5m @ $45/m @ 4100 KHR/USD ($67.50 / 276,800 KHR rounded to nearest 100, $70 cash -> $2.50 change) and 0.5m partial return ($22.50)', () => {
     const price = new Decimal(45);
     const qty = new Decimal(1.5);
     const rate = new Decimal(4100);
     const total = price.times(qty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    const totalKHR = total.times(rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    const rawKHR = total.times(rate);
+    const totalKHR = rawKHR.div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100);
+    const adjustment = totalKHR.minus(rawKHR);
     const tendered = new Decimal(70);
     const change = tendered.minus(total).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
     expect(total.toNumber()).toBe(67.5);
-    expect(totalKHR.toNumber()).toBe(276750);
+    expect(rawKHR.toNumber()).toBe(276750);
+    expect(totalKHR.toNumber()).toBe(276800);
+    expect(adjustment.toNumber()).toBe(50);
     expect(change.toNumber()).toBe(2.5);
+
+    // Boundary check: 276,749 -> 276,700 vs 276,750 -> 276,800
+    expect(new Decimal(276749).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100).toNumber()).toBe(276700);
+    expect(new Decimal(276750).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100).toNumber()).toBe(276800);
 
     const returnQty = new Decimal(0.5);
     const refund = total.times(returnQty).div(qty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);

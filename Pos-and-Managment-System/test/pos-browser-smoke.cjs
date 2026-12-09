@@ -82,7 +82,7 @@ try {
     await page.getByText('Sale Completed Successfully',{exact:true}).waitFor();
     await page.waitForFunction(() => window.posPrintAttempt === true);
     assert.equal(recorded.total,67.5);
-    assert.equal(recorded.totalKHR,276750);
+    assert.equal(recorded.totalKHR,276800);
     assert.equal(recorded.change_usd,2.5);
     const sales = await (await call('/sales','GET',undefined,cookie)).json();
     assert.equal(sales.length,1);

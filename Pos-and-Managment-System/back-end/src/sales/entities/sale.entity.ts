@@ -53,6 +53,12 @@ export class Sale {
   @Column({ name: 'total_khr', type: 'bigint', default: '0' })
   totalKHR: string;
 
+  @Column({ name: 'raw_total_khr', type: 'decimal', precision: 14, scale: 2, nullable: true })
+  rawTotalKhr: string | null;
+
+  @Column({ name: 'khr_rounding_adjustment', type: 'decimal', precision: 10, scale: 2, default: '0.00' })
+  khrRoundingAdjustment: string;
+
   @Column({ name: 'cash_tendered_usd', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
   cashTenderedUsd: string;
 

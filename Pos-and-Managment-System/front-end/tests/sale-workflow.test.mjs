@@ -6,7 +6,7 @@ const { checkoutTotals, returnLines, refundPreview } = workflow
 test('checkout rounds each discount and derives KHR from the rounded USD total', () => {
   const items = [{ price: 45, quantity: 1.5 }, { price: 3.33, quantity: 1, discount: 10 }]
   const totals = checkoutTotals(items, 0, 'percent', 4100)
-  assert.deepEqual(totals, { subtotal: 70.83, itemDiscounts: 0.33, orderDiscount: 0, total: 70.5, totalKHR: 289050 })
+  assert.deepEqual(totals, { subtotal: 70.83, itemDiscounts: 0.33, orderDiscount: 0, total: 70.5, totalKHR: 289100 })
 })
 
 test('returns use sale line IDs and the final return absorbs the rounding remainder', () => {
@@ -14,7 +14,7 @@ test('returns use sale line IDs and the final return absorbs the rounding remain
   const items = [{ ...line, returnQty: 1 }]
   assert.deepEqual(returnLines(items), [{ sale_line_id: 81, quantity: 1 }])
   assert.equal(refundPreview(items, 4100).usd, 3.34)
-  assert.equal(refundPreview(items, 4100).khr, 13694)
+  assert.equal(refundPreview(items, 4100).khr, 13700)
 })
 
 test('a rounded discount cannot exceed a fractional-cent gross amount', () => {

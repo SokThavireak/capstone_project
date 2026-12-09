@@ -17,7 +17,8 @@ type ReturnItem = {
 }
 
 const roundUSD = (value: Decimal) => value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-const toKHR = (value: Decimal, rate: Amount) => value.times(rate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber()
+const toKHR = (value: Decimal, rate: Amount) =>
+  value.times(rate).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100).toNumber()
 
 const discountAmount = (gross: Decimal, value: Amount, type: DiscountType) =>
   Decimal.min(gross, roundUSD(type === 'fixed' ? Decimal.min(gross, value) : gross.times(value).div(100)))

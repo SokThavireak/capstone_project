@@ -140,7 +140,9 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal(sale.idempotency_key, headers['Idempotency-Key']);
   assert.equal((await read(request('/sales', 'POST', payload, headers))).id, sale.id);
   assert.equal(sale.total, 67.50);
-  assert.equal(sale.totalKHR, 276750);
+  assert.equal(sale.raw_total_khr, 276750);
+  assert.equal(sale.totalKHR, 276800);
+  assert.equal(sale.khr_rounding_adjustment, 50);
   assert.equal(sale.change_usd, 2.50);
   assert.equal((await read(request('/sales'))).length, 1);
   assert.equal(await stock(), 8.5);
@@ -407,10 +409,12 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: -1 })).status, 400);
   assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 10, exchange_rate: 4050 })).status, 409);
 
-  // $0.01 -> 41 KHR, $0.16 -> 656 KHR, $0.99 -> 4059 KHR
+  // Reject fractional KHR denomination (41.5 KHR)
+  assert.equal((await request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41.5 })).status, 400);
+  // $0.01 -> 41 KHR raw (payable 41), $0.16 -> 656 raw (700 rounded), $0.99 -> 4059 raw (4100 rounded)
   assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41 }))).change_khr, 0);
-  assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 16 }], payment_method: 'cash', cash_tendered_khr: 656 }))).change_khr, 0);
-  assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 99 }], payment_method: 'cash', cash_tendered_khr: 4059 }))).change_khr, 0);
+  assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 16 }], payment_method: 'cash', cash_tendered_khr: 700 }))).totalKHR, 700);
+  assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 99 }], payment_method: 'cash', cash_tendered_khr: 4100 }))).totalKHR, 4100);
 
   // Zero-total (100% discount) cash sale
   const zeroSale = await read(request('/sales', 'POST', {
@@ -441,13 +445,16 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   }));
   assert.equal(khr82kKhr.change_khr, 41000);
 
-  // Unrepresentable USD cents change (41,010 KHR on $10) rejected for USD, accepted for KHR
+  // Unrepresentable USD cents change (41,050 KHR on $10) rejected for USD, accepted for KHR (ROUND_HALF_UP 50 -> 100)
   assert.equal((await request('/sales', 'POST', {
-    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41010, change_currency: 'USD',
+    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41050, change_currency: 'USD',
   })).status, 400);
   assert.equal((await read(request('/sales', 'POST', {
-    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41010, change_currency: 'KHR',
-  }))).change_khr, 10);
+    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41050, change_currency: 'KHR',
+  }))).change_khr, 100);
+  assert.equal((await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41049, change_currency: 'KHR',
+  }))).change_khr, 0);
 
   // $10 paid with 41,000 KHR
   const khrOnlySale = await read(request('/sales', 'POST', {
