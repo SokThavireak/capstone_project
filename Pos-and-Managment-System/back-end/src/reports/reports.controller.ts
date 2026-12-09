@@ -28,7 +28,8 @@ export class ReportsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    const summary = await this.reportsService.getDashboard(from, to);
+    const cashierId = actor.group?.code === 'CASHIER' ? actor.id : undefined;
+    const summary = await this.reportsService.getDashboard(from, to, cashierId);
     if (actor.group?.code === 'CASHIER') {
       const { cost: _cost, margin: _margin, ...cashierSummary } = summary;
       return cashierSummary;

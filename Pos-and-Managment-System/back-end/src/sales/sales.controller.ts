@@ -14,6 +14,7 @@ import { SalesService } from './sales.service';
 import {
   CreateReturnDto,
   CreateSaleDto,
+  RejectRefundDto,
   UpdateFulfillmentDto,
 } from './dto/sales.dto';
 import { SessionGuard } from '../common/guards/session.guard';
@@ -22,12 +23,12 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/entities/user.entity';
 
-@Controller('sales')
+@Controller()
 @UseGuards(SessionGuard, RolesGuard)
 export class SalesController {
   constructor(private readonly salesService: SalesService) {}
 
-  @Post()
+  @Post('sales')
   @Roles('ADMIN', 'CASHIER')
   createSale(
     @Body() dto: CreateSaleDto,
@@ -37,7 +38,7 @@ export class SalesController {
     return this.salesService.createSale(dto, actor, idempotencyKey);
   }
 
-  @Get()
+  @Get('sales')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
   listSales(
     @CurrentUser() actor: User,
@@ -49,19 +50,19 @@ export class SalesController {
     return this.salesService.listSales({ search, status, from, to }, actor);
   }
 
-  @Get('lookup/:ref')
+  @Get('sales/lookup/:ref')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
   lookupSale(@Param('ref') ref: string, @CurrentUser() actor: User) {
     return this.salesService.lookupSale(ref, actor);
   }
 
-  @Get(':id')
+  @Get('sales/:id')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
   getSale(@Param('id', ParseIntPipe) id: number, @CurrentUser() actor: User) {
     return this.salesService.getSale(id, actor);
   }
 
-  @Patch(':id/fulfillment')
+  @Patch('sales/:id/fulfillment')
   @Roles('ADMIN', 'CASHIER')
   updateFulfillment(
     @Param('id', ParseIntPipe) id: number,
@@ -71,7 +72,7 @@ export class SalesController {
     return this.salesService.updateFulfillment(id, dto, actor);
   }
 
-  @Post(':id/returns')
+  @Post('sales/:id/returns')
   @Roles('ADMIN', 'CASHIER')
   createReturn(
     @Param('id', ParseIntPipe) id: number,
@@ -82,7 +83,56 @@ export class SalesController {
     return this.salesService.createReturn(id, dto, actor, idempotencyKey);
   }
 
-  @Post(':id/print-request')
+  @Post('sales/:id/refund-requests')
+  @Roles('ADMIN', 'CASHIER')
+  requestRefund(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreateReturnDto,
+    @CurrentUser() actor: User,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.salesService.requestRefund(id, dto, actor, idempotencyKey);
+  }
+
+  @Get('sales/:id/refund-requests')
+  @Roles('ADMIN', 'CASHIER')
+  listRefundRequests(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() actor: User,
+  ) {
+    return this.salesService.listRefundRequests(id, actor);
+  }
+
+  @Post('refund-requests/:reqId/approve')
+  @Roles('ADMIN')
+  approveRefundRequest(
+    @Param('reqId', ParseIntPipe) reqId: number,
+    @CurrentUser() actor: User,
+  ) {
+    return this.salesService.approveRefundRequest(reqId, actor);
+  }
+
+  @Post('refund-requests/:reqId/reject')
+  @Roles('ADMIN')
+  rejectRefundRequest(
+    @Param('reqId', ParseIntPipe) reqId: number,
+    @Body() dto: RejectRefundDto,
+    @CurrentUser() actor: User,
+  ) {
+    return this.salesService.rejectRefundRequest(reqId, dto, actor);
+  }
+
+  @Post('refund-requests/:reqId/execute')
+  @Roles('ADMIN', 'CASHIER')
+  executeRefundRequest(
+    @Param('reqId', ParseIntPipe) reqId: number,
+    @CurrentUser() actor: User,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.salesService.executeRefundRequest(reqId, actor, idempotencyKey);
+  }
+
+  @Post('sales/:id/print-request')
   @Roles('ADMIN', 'CASHIER', 'AUDITOR')
   recordPrintRequest(
     @Param('id', ParseIntPipe) id: number,

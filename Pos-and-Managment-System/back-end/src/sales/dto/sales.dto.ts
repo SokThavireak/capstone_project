@@ -102,6 +102,10 @@ export class CreateSaleDto {
   @IsOptional()
   cash_tendered_khr?: number;
 
+  @IsIn(['USD', 'KHR'])
+  @IsOptional()
+  change_currency?: 'USD' | 'KHR';
+
   @Type(() => Number)
   @IsNumber()
   @Min(3500)
@@ -141,6 +145,12 @@ export class CreateReturnDto {
   @IsString()
   @IsOptional()
   idempotency_key?: string;
+}
+
+export class RejectRefundDto {
+  @IsString()
+  @IsOptional()
+  reason?: string;
 }
 
 export class UpdateFulfillmentDto {

@@ -47,7 +47,7 @@ export class ReportsService {
     private readonly returnRepo: Repository<SaleReturn>,
   ) {}
 
-  async getDashboard(from?: string, to?: string) {
+  async getDashboard(from?: string, to?: string, cashierId?: number) {
     const salesQuery = this.saleRepo
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.items', 'items')
@@ -62,6 +62,13 @@ export class ReportsService {
       )
       .addSelect('returnLine.quantity', 'return_quantity')
       .addSelect('originalLine.cost', 'original_cost');
+
+    if (cashierId !== undefined) {
+      salesQuery.andWhere('s.cashierId = :cashierId', { cashierId });
+      returnsQuery
+        .innerJoin(Sale, 'origSale', 'origSale.id = r.saleId')
+        .andWhere('origSale.cashierId = :cashierId', { cashierId });
+    }
 
     const range = businessDateRange(from, to);
     dateFilter(salesQuery, range);

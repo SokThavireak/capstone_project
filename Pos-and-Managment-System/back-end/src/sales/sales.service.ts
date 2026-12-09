@@ -1,17 +1,19 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import Decimal from 'decimal.js';
 import { createHash } from 'node:crypto';
 import { Sale } from './entities/sale.entity';
 import { SaleLine } from './entities/sale-line.entity';
 import { SaleReturn } from './entities/sale-return.entity';
 import { SaleReturnLine } from './entities/sale-return-line.entity';
+import { RefundRequest } from './entities/refund-request.entity';
 import { Product } from '../catalog/entities/product.entity';
 import { StockMovement } from '../adjustments/entities/stock-movement.entity';
 import { FIXED_EXCHANGE_RATE } from '../settings/settings.controller';
@@ -21,6 +23,7 @@ import { businessDateRange } from '../common/business-date-range';
 import {
   CreateReturnDto,
   CreateSaleDto,
+  RejectRefundDto,
   UpdateFulfillmentDto,
 } from './dto/sales.dto';
 
@@ -47,8 +50,16 @@ export class SalesService {
     @InjectRepository(Sale) private readonly saleRepo: Repository<Sale>,
     @InjectRepository(SaleReturn)
     private readonly returnRepo: Repository<SaleReturn>,
+    @InjectRepository(RefundRequest)
+    private readonly refundReqRepo: Repository<RefundRequest>,
     private readonly auditService: AuditService,
   ) {}
+
+  private assertCanAccessSale(sale: Sale, actor?: User) {
+    if (actor?.group?.code === 'CASHIER' && sale.cashierId !== actor.id) {
+      throw new ForbiddenException('Cashiers can only access their own sales');
+    }
+  }
 
   async createSale(dto: CreateSaleDto, actor: User, headerIdemKey?: string) {
     const idempotencyKey = (dto.idempotency_key || headerIdemKey || '').trim() || null;
@@ -73,6 +84,7 @@ export class SalesService {
           khqr_confirmed: Boolean(dto.khqr_confirmed),
           cash_tendered_usd: dto.cash_tendered_usd ?? null,
           cash_tendered_khr: dto.cash_tendered_khr ?? null,
+          change_currency: dto.change_currency || 'USD',
           expected_total_usd: dto.expected_total_usd ?? null,
           exchange_rate: dto.exchange_rate ?? null,
         }),
@@ -219,6 +231,7 @@ export class SalesService {
       // Validate cash tender (omitted currency amounts default to 0; never fabricate tender)
       const tenderedUsd = new Decimal(dto.cash_tendered_usd ?? 0);
       const tenderedKhr = new Decimal(dto.cash_tendered_khr ?? 0);
+      const changeCurrency = dto.change_currency || 'USD';
       let changeUsd = new Decimal(0);
       let changeKhr = new Decimal(0);
 
@@ -241,11 +254,20 @@ export class SalesService {
           );
         }
         const excessKhr = Decimal.max(0, totalTenderedKhr.minus(totalKHR));
-        changeUsd = excessKhr.div(exchangeRate).toDecimalPlaces(
-          2,
-          Decimal.ROUND_HALF_UP,
-        );
-        changeKhr = excessKhr.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+        if (excessKhr.gt(0)) {
+          if (changeCurrency === 'USD') {
+            if (!excessKhr.mod(41).isZero()) {
+              throw new BadRequestException(
+                `Exact change of ៛${excessKhr.toFixed(0)} cannot be represented in USD cents; select KHR change instead.`,
+              );
+            }
+            changeUsd = excessKhr.div(exchangeRate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            changeKhr = new Decimal(0);
+          } else {
+            changeUsd = new Decimal(0);
+            changeKhr = excessKhr.toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+          }
+        }
       }
 
       const [{ next_val }] = await manager.query(
@@ -274,6 +296,7 @@ export class SalesService {
         cashTenderedKhr: tenderedKhr.toFixed(2),
         changeUsd: changeUsd.toFixed(4),
         changeKhr: changeKhr.toFixed(2),
+        changeCurrency,
         amountPaid: grandTotal.toFixed(4),
         returnedTotal: '0.0000',
         saleStatus: 'completed',
@@ -378,6 +401,9 @@ export class SalesService {
     if (params.status) {
       qb.andWhere('s.saleStatus = :status', { status: params.status });
     }
+    if (actor?.group?.code === 'CASHIER') {
+      qb.andWhere('s.cashierId = :cashierId', { cashierId: actor.id });
+    }
     const range = businessDateRange(params.from, params.to);
     if (range.start) qb.andWhere('s.createdAt >= :from', { from: range.start });
     if (range.end) qb.andWhere(`s.createdAt ${range.endOperator} :to`, { to: range.end });
@@ -392,6 +418,7 @@ export class SalesService {
       relations: ['items'],
     });
     if (!sale) throw new NotFoundException('Invoice not found');
+    this.assertCanAccessSale(sale, actor);
     return this.mapSale(sale, actor);
   }
 
@@ -407,6 +434,7 @@ export class SalesService {
     if (!sale) {
       throw new NotFoundException(`Invoice ${trimmed} not found`);
     }
+    this.assertCanAccessSale(sale, actor);
     return this.mapSale(sale, actor);
   }
 
@@ -418,6 +446,7 @@ export class SalesService {
     await this.dataSource.transaction(async manager => {
       const sale = await manager.findOne(Sale, { where: { id }, loadEagerRelations: false });
       if (!sale) throw new NotFoundException('Invoice not found');
+      this.assertCanAccessSale(sale, actor);
       const rank: Record<string, number> = {
         pending: 1,
         in_progress: 2,
@@ -449,6 +478,7 @@ export class SalesService {
   async recordPrintRequest(id: number, actor: User) {
     const sale = await this.saleRepo.findOne({ where: { id } });
     if (!sale) throw new NotFoundException('Invoice not found');
+    this.assertCanAccessSale(sale, actor);
 
     await this.auditService.log({
       actorId: actor.id,
@@ -464,12 +494,321 @@ export class SalesService {
     return { recorded: true, reference_no: sale.referenceNo };
   }
 
+  private computeReturnTotals(sale: Sale, items: Array<{ sale_line_id: number; quantity: number }>) {
+    const lineMap = new Map(sale.items.map((l) => [l.id, l]));
+    const amountPaid = new Decimal(sale.amountPaid);
+    const invoiceRemaining = Decimal.max(0, amountPaid.minus(sale.returnedTotal));
+    const budgets = this.refundBudgets(sale);
+    let totalRefund = new Decimal(0);
+    const returnLines: Array<{
+      saleLine: SaleLine;
+      qty: Decimal;
+      refundAmount: Decimal;
+    }> = [];
+
+    for (const reqItem of [...items].sort((a, b) => a.sale_line_id - b.sale_line_id)) {
+      const line = lineMap.get(reqItem.sale_line_id);
+      if (!line) {
+        throw new BadRequestException(
+          `Sale line #${reqItem.sale_line_id} does not belong to invoice ${sale.referenceNo}`,
+        );
+      }
+
+      const reqQty = new Decimal(reqItem.quantity);
+      const alreadyReturned = new Decimal(line.returnedQuantity);
+      const origQty = new Decimal(line.quantity);
+      const remainingQty = origQty.minus(alreadyReturned);
+
+      if (reqQty.greaterThan(remainingQty)) {
+        throw new BadRequestException(
+          `Cannot return ${reqQty.toFixed(2)} of ${line.name}; only ${remainingQty.toFixed(2)} remaining`,
+        );
+      }
+
+      const alreadyRefunded = new Decimal(line.refundedAmount);
+      const cumulativeRefund = usd(budgets.get(line.id)!.times(alreadyReturned.plus(reqQty)).div(origQty));
+      const refundAmount = Decimal.min(
+        Decimal.max(0, cumulativeRefund.minus(alreadyRefunded)),
+        invoiceRemaining.minus(totalRefund),
+      );
+
+      totalRefund = totalRefund.plus(refundAmount);
+      returnLines.push({ saleLine: line, qty: reqQty, refundAmount });
+    }
+    return { totalRefund, returnLines };
+  }
+
+  private hashReturnPayload(saleId: number, items: Array<{ sale_line_id: number; quantity: number }>, reason?: string) {
+    const sortedItems = [...items].sort((a, b) => a.sale_line_id - b.sale_line_id);
+    return createHash('sha256')
+      .update(
+        JSON.stringify({
+          saleId,
+          items: sortedItems.map((i) => ({
+            sale_line_id: i.sale_line_id,
+            quantity: new Decimal(i.quantity).toFixed(4),
+          })),
+          reason: reason?.trim() || '',
+        }),
+      )
+      .digest('hex');
+  }
+
+  async requestRefund(
+    saleId: number,
+    dto: CreateReturnDto,
+    actor: User,
+    headerIdemKey?: string,
+  ) {
+    const idempotencyKey = (dto.idempotency_key || headerIdemKey || '').trim() || null;
+    if (!idempotencyKey) {
+      throw new BadRequestException('Refund request operation key (Idempotency-Key) is required');
+    }
+    if (idempotencyKey.length > 128) {
+      throw new BadRequestException('Refund operation key cannot exceed 128 characters');
+    }
+    const payloadHash = this.hashReturnPayload(saleId, dto.items, dto.reason);
+
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`refund-req:${saleId}:${idempotencyKey}`],
+      );
+      const sale = await manager.findOne(Sale, { where: { id: saleId }, relations: ['items'] });
+      if (!sale) throw new NotFoundException('Invoice not found');
+      this.assertCanAccessSale(sale, actor);
+
+      const existing = await manager.findOne(RefundRequest, {
+        where: { saleId, idempotencyKey },
+      });
+      if (existing) {
+        if (existing.payloadHash !== payloadHash) {
+          throw new ConflictException('Refund request key already used with a different payload');
+        }
+        return this.mapRefundRequest(existing);
+      }
+
+      const { totalRefund } = this.computeReturnTotals(sale, dto.items);
+      const saved = await manager.save(
+        RefundRequest,
+        manager.create(RefundRequest, {
+          saleId: sale.id,
+          referenceNo: sale.referenceNo,
+          requestedById: actor.id,
+          requestedByName: actor.name,
+          status: 'PENDING_APPROVAL',
+          itemsJson: dto.items.map((i) => ({
+            sale_line_id: i.sale_line_id,
+            quantity: Number(i.quantity),
+          })),
+          authorizedAmount: totalRefund.toFixed(4),
+          reason: dto.reason?.trim() || 'Customer return',
+          idempotencyKey,
+          payloadHash,
+        }),
+      );
+
+      await this.auditService.log(
+        {
+          actorId: actor.id,
+          userName: actor.name,
+          actorRole: actor.group?.code || null,
+          action: 'REFUND_REQUESTED',
+          entityType: 'refund_request',
+          entityId: saved.id,
+          description: `Requested refund of $${totalRefund.toFixed(2)} on ${sale.referenceNo}`,
+          metadata: { saleId: sale.id, authorizedAmount: Number(totalRefund.toFixed(2)) },
+        },
+        manager,
+      );
+
+      return this.mapRefundRequest(saved);
+    });
+  }
+
+  async listRefundRequests(saleId: number, actor: User) {
+    const sale = await this.saleRepo.findOne({ where: { id: saleId } });
+    if (!sale) throw new NotFoundException('Invoice not found');
+    this.assertCanAccessSale(sale, actor);
+    const rows = await this.refundReqRepo.find({
+      where: { saleId },
+      order: { createdAt: 'DESC' },
+    });
+    return rows.map((r) => this.mapRefundRequest(r));
+  }
+
+  async approveRefundRequest(reqId: number, actor: User) {
+    return this.dataSource.transaction(async (manager) => {
+      const req = await manager
+        .createQueryBuilder(RefundRequest, 'rr')
+        .setLock('pessimistic_write')
+        .where('rr.id = :id', { id: reqId })
+        .getOne();
+      if (!req) throw new NotFoundException('Refund request not found');
+      if (req.status !== 'PENDING_APPROVAL') {
+        throw new ConflictException(`Refund request is already ${req.status}`);
+      }
+      req.status = 'APPROVED';
+      req.approvedById = actor.id;
+      req.approvedByName = actor.name;
+      req.approvedAt = new Date();
+      const saved = await manager.save(RefundRequest, req);
+
+      await this.auditService.log(
+        {
+          actorId: actor.id,
+          userName: actor.name,
+          actorRole: actor.group?.code || null,
+          action: 'REFUND_APPROVED',
+          entityType: 'refund_request',
+          entityId: saved.id,
+          description: `Approved refund request #${saved.id} ($${Number(saved.authorizedAmount).toFixed(2)}) on ${saved.referenceNo}`,
+        },
+        manager,
+      );
+      return this.mapRefundRequest(saved);
+    });
+  }
+
+  async rejectRefundRequest(reqId: number, dto: RejectRefundDto, actor: User) {
+    return this.dataSource.transaction(async (manager) => {
+      const req = await manager
+        .createQueryBuilder(RefundRequest, 'rr')
+        .setLock('pessimistic_write')
+        .where('rr.id = :id', { id: reqId })
+        .getOne();
+      if (!req) throw new NotFoundException('Refund request not found');
+      if (req.status !== 'PENDING_APPROVAL') {
+        throw new ConflictException(`Refund request is already ${req.status}`);
+      }
+      req.status = 'REJECTED';
+      req.rejectedById = actor.id;
+      req.rejectedByName = actor.name;
+      req.rejectedAt = new Date();
+      req.rejectionReason = dto.reason?.trim() || 'Rejected by administrator';
+      const saved = await manager.save(RefundRequest, req);
+
+      await this.auditService.log(
+        {
+          actorId: actor.id,
+          userName: actor.name,
+          actorRole: actor.group?.code || null,
+          action: 'REFUND_REJECTED',
+          entityType: 'refund_request',
+          entityId: saved.id,
+          description: `Rejected refund request #${saved.id} on ${saved.referenceNo}`,
+        },
+        manager,
+      );
+      return this.mapRefundRequest(saved);
+    });
+  }
+
+  async executeRefundRequest(reqId: number, actor: User, headerIdemKey?: string) {
+    const idempotencyKey = (headerIdemKey || '').trim() || null;
+    if (!idempotencyKey) {
+      throw new BadRequestException('Refund execution requires an Idempotency-Key header');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`refund-exec:${reqId}:${idempotencyKey}`],
+      );
+      const req = await manager
+        .createQueryBuilder(RefundRequest, 'rr')
+        .setLock('pessimistic_write')
+        .where('rr.id = :id', { id: reqId })
+        .getOne();
+      if (!req) throw new NotFoundException('Refund request not found');
+
+      const sale = await manager
+        .createQueryBuilder(Sale, 's')
+        .setLock('pessimistic_write')
+        .where('s.id = :id', { id: req.saleId })
+        .getOne();
+      if (!sale) throw new NotFoundException('Invoice not found');
+      this.assertCanAccessSale(sale, actor);
+      sale.items = await manager
+        .createQueryBuilder(SaleLine, 'sl')
+        .setLock('pessimistic_write')
+        .where('sl.saleId = :saleId', { saleId: sale.id })
+        .orderBy('sl.id', 'ASC')
+        .getMany();
+
+      if (req.status === 'COMPLETED' && req.saleReturnId) {
+        const existingReturn = await manager.findOne(SaleReturn, {
+          where: { id: req.saleReturnId },
+        });
+        if (existingReturn && existingReturn.idempotencyKey === idempotencyKey) {
+          return {
+            sale: this.mapSale(sale, actor),
+            return_id: existingReturn.id,
+            total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
+            refund_request: this.mapRefundRequest(req),
+          };
+        }
+        throw new ConflictException('Refund approval has already been consumed');
+      }
+
+      if (req.status !== 'APPROVED') {
+        throw new ConflictException(`Refund request must be APPROVED before execution (current: ${req.status})`);
+      }
+
+      const execResult = await this.executeReturnInTx(
+        manager,
+        sale,
+        { items: req.itemsJson, reason: req.reason },
+        actor,
+        idempotencyKey,
+        this.hashReturnPayload(sale.id, req.itemsJson, req.reason),
+      );
+
+      req.status = 'COMPLETED';
+      req.saleReturnId = execResult.return_id;
+      await manager.save(RefundRequest, req);
+
+      return {
+        ...execResult,
+        refund_request: this.mapRefundRequest(req),
+      };
+    });
+  }
+
+  private mapRefundRequest(r: RefundRequest) {
+    return {
+      id: r.id,
+      sale_id: r.saleId,
+      reference_no: r.referenceNo,
+      requested_by_id: r.requestedById,
+      requested_by_name: r.requestedByName,
+      approved_by_id: r.approvedById,
+      approved_by_name: r.approvedByName,
+      approved_at: r.approvedAt?.toISOString() || null,
+      rejected_by_id: r.rejectedById,
+      rejected_by_name: r.rejectedByName,
+      rejected_at: r.rejectedAt?.toISOString() || null,
+      rejection_reason: r.rejectionReason,
+      status: r.status,
+      items: r.itemsJson,
+      authorized_amount: Number(new Decimal(r.authorizedAmount).toFixed(2)),
+      reason: r.reason,
+      sale_return_id: r.saleReturnId,
+      created_at: r.createdAt.toISOString(),
+    };
+  }
+
   async createReturn(
     saleId: number,
     dto: CreateReturnDto,
     actor: User,
     headerIdemKey?: string,
   ) {
+    if (actor.group?.code === 'CASHIER') {
+      throw new ForbiddenException(
+        'Cashiers cannot approve refunds independently; submit a refund request for administrator approval.',
+      );
+    }
     const idempotencyKey =
       (dto.idempotency_key || headerIdemKey || '').trim() || null;
     if (!idempotencyKey) {
@@ -478,27 +817,13 @@ export class SalesService {
     if (idempotencyKey.length > 128) {
       throw new BadRequestException('Refund operation key cannot exceed 128 characters');
     }
-    const sortedItems = [...dto.items].sort((a, b) => a.sale_line_id - b.sale_line_id);
-    const payloadHash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          saleId,
-          items: sortedItems.map((i) => ({
-            sale_line_id: i.sale_line_id,
-            quantity: new Decimal(i.quantity).toFixed(4),
-          })),
-          reason: dto.reason?.trim() || '',
-        }),
-      )
-      .digest('hex');
+    const payloadHash = this.hashReturnPayload(saleId, dto.items, dto.reason);
 
-    const result = await this.dataSource.transaction(async (manager) => {
-      if (idempotencyKey) {
-        await manager.query(
-          'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-          [`return:${saleId}:${idempotencyKey}`],
-        );
-      }
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`return:${saleId}:${idempotencyKey}`],
+      );
 
       const sale = await manager
         .createQueryBuilder(Sale, 's')
@@ -514,64 +839,35 @@ export class SalesService {
         .orderBy('sl.id', 'ASC')
         .getMany();
 
-      if (idempotencyKey) {
-        const existingReturn = await manager.findOne(SaleReturn, {
-          where: { saleId, idempotencyKey },
-        });
-        if (existingReturn) {
-          if (existingReturn.payloadHash && existingReturn.payloadHash !== payloadHash) {
-            throw new ConflictException(
-              'Refund operation key has already been used with a different payload',
-            );
-          }
-          return {
-            sale: this.mapSale(sale, actor),
-            return_id: existingReturn.id,
-            total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
-          };
-        }
-      }
+      return this.executeReturnInTx(manager, sale, dto, actor, idempotencyKey, payloadHash);
+    });
+  }
 
-      const lineMap = new Map(sale.items.map((l) => [l.id, l]));
-      const amountPaid = new Decimal(sale.amountPaid);
-      const invoiceRemaining = Decimal.max(0, amountPaid.minus(sale.returnedTotal));
-      const budgets = this.refundBudgets(sale);
-      let totalRefund = new Decimal(0);
-      const returnLines: Array<{
-        saleLine: SaleLine;
-        qty: Decimal;
-        refundAmount: Decimal;
-      }> = [];
-
-      for (const reqItem of [...dto.items].sort((a, b) => a.sale_line_id - b.sale_line_id)) {
-        const line = lineMap.get(reqItem.sale_line_id);
-        if (!line) {
-          throw new BadRequestException(
-            `Sale line #${reqItem.sale_line_id} does not belong to invoice ${sale.referenceNo}`,
-          );
-        }
-
-        const reqQty = new Decimal(reqItem.quantity);
-        const alreadyReturned = new Decimal(line.returnedQuantity);
-        const origQty = new Decimal(line.quantity);
-        const remainingQty = origQty.minus(alreadyReturned);
-
-        if (reqQty.greaterThan(remainingQty)) {
-          throw new BadRequestException(
-            `Cannot return ${reqQty.toFixed(2)} of ${line.name}; only ${remainingQty.toFixed(2)} remaining`,
-          );
-        }
-
-        const alreadyRefunded = new Decimal(line.refundedAmount);
-        const cumulativeRefund = usd(budgets.get(line.id)!.times(alreadyReturned.plus(reqQty)).div(origQty));
-        const refundAmount = Decimal.min(
-          Decimal.max(0, cumulativeRefund.minus(alreadyRefunded)),
-          invoiceRemaining.minus(totalRefund),
+  private async executeReturnInTx(
+    manager: EntityManager,
+    sale: Sale,
+    dto: { items: Array<{ sale_line_id: number; quantity: number }>; reason?: string },
+    actor: User,
+    idempotencyKey: string,
+    payloadHash: string,
+  ) {
+    const existingReturn = await manager.findOne(SaleReturn, {
+      where: { saleId: sale.id, idempotencyKey },
+    });
+    if (existingReturn) {
+      if (existingReturn.payloadHash && existingReturn.payloadHash !== payloadHash) {
+        throw new ConflictException(
+          'Refund operation key has already been used with a different payload',
         );
-
-        totalRefund = totalRefund.plus(refundAmount);
-        returnLines.push({ saleLine: line, qty: reqQty, refundAmount });
       }
+      return {
+        sale: this.mapSale(sale, actor),
+        return_id: existingReturn.id,
+        total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
+      };
+    }
+
+    const { totalRefund, returnLines } = this.computeReturnTotals(sale, dto.items);
 
       const restockIds = [...new Set(returnLines
         .filter(({ saleLine }) => !saleLine.isService)
@@ -642,6 +938,7 @@ export class SalesService {
         }
       }
 
+      const amountPaid = new Decimal(sale.amountPaid);
       const newReturnedTotal = new Decimal(sale.returnedTotal).plus(totalRefund);
       const allReturned = sale.items.every((l) =>
         new Decimal(l.returnedQuantity).equals(new Decimal(l.quantity)),
@@ -671,9 +968,6 @@ export class SalesService {
         return_id: saleReturn.id,
         total_refund: Number(totalRefund.toFixed(2)),
       };
-    });
-
-    return result;
   }
 
   private refundBudgets(sale: Sale) {
@@ -713,6 +1007,7 @@ export class SalesService {
       cash_tendered_khr: Number(s.cashTenderedKhr),
       change_usd: Number(s.changeUsd),
       change_khr: Number(s.changeKhr),
+      change_currency: s.changeCurrency || 'USD',
       amount_paid: Number(s.amountPaid),
       returned_total: returnedTotal,
       net_total: Number(new Decimal(total).minus(returnedTotal).toFixed(2)),

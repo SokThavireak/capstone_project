@@ -110,16 +110,30 @@
                   Exact Cash (${{ cartTotal.toFixed(2) }})
                 </button>
               </div>
-              <div class="relative">
-                <span class="absolute left-3 top-2.5 text-stone-400 font-bold">$</span>
-                <input 
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  v-model.number="cashReceivedUSD"
-                  placeholder="0.00"
-                  class="w-full pl-7 pr-3 py-2 text-sm font-mono font-bold rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 focus:outline-none focus:ring-2 focus:ring-[#C5A059] tabular-nums"
-                />
+              <div class="grid grid-cols-2 gap-2">
+                <div class="relative">
+                  <span class="absolute left-3 top-2.5 text-stone-400 font-bold">$</span>
+                  <input 
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    v-model.number="cashReceivedUSD"
+                    placeholder="0.00"
+                    class="w-full pl-7 pr-3 py-2 text-sm font-mono font-bold rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 focus:outline-none focus:ring-2 focus:ring-[#C5A059] tabular-nums"
+                  />
+                </div>
+                <div class="relative">
+                  <span class="absolute left-3 top-2.5 text-stone-400 font-bold text-xs">៛</span>
+                  <input 
+                    type="number"
+                    step="1"
+                    min="0"
+                    v-model.number="cashReceivedKHR"
+                    placeholder="0"
+                    aria-label="Cash Received (KHR)"
+                    class="w-full pl-7 pr-3 py-2 text-sm font-mono font-bold rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 focus:outline-none focus:ring-2 focus:ring-[#C5A059] tabular-nums"
+                  />
+                </div>
               </div>
               <div class="grid grid-cols-4 gap-1">
                 <button type="button" @click="addCashUSD(10)" class="py-1 rounded-lg text-xs bg-stone-100 dark:bg-stone-800 border font-mono font-bold hover:border-[#C5A059] cursor-pointer">+$10</button>
@@ -128,11 +142,29 @@
                 <button type="button" @click="addCashUSD(100)" class="py-1 rounded-lg text-xs bg-stone-100 dark:bg-stone-800 border font-mono font-bold hover:border-[#C5A059] cursor-pointer">+$100</button>
               </div>
 
-              <!-- Change Due -->
+              <!-- Change Currency Selector & Change Due -->
+              <div class="flex items-center justify-between text-xs pt-1">
+                <span class="font-bold text-stone-500">Change Currency:</span>
+                <div class="flex gap-1">
+                  <button
+                    type="button"
+                    @click="changeCurrency = 'USD'"
+                    :class="changeCurrency === 'USD' ? 'bg-[#7A1A24] text-white' : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300'"
+                    class="px-2.5 py-1 rounded-lg font-mono font-bold text-xs cursor-pointer"
+                  >USD</button>
+                  <button
+                    type="button"
+                    @click="changeCurrency = 'KHR'"
+                    :class="changeCurrency === 'KHR' ? 'bg-[#7A1A24] text-white' : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300'"
+                    class="px-2.5 py-1 rounded-lg font-mono font-bold text-xs cursor-pointer"
+                  >KHR</button>
+                </div>
+              </div>
               <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs flex justify-between items-center font-bold">
-                <span class="text-emerald-800 dark:text-emerald-300">Change Due:</span>
+                <span class="text-emerald-800 dark:text-emerald-300">Change Due ({{ changeCurrency }}):</span>
                 <span class="font-mono text-emerald-800 dark:text-emerald-300 text-base tabular-nums">
-                  ${{ changeDueUSD.toFixed(2) }} (៛{{ formatKHR(changeDueKHR) }})
+                  <template v-if="changeCurrency === 'USD'">${{ changeDueUSD.toFixed(2) }}</template>
+                  <template v-else>៛{{ formatKHR(changeDueKHR) }}</template>
                 </span>
               </div>
             </div>
@@ -358,7 +390,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  (e: 'checkout', printFormat: 'a5' | '80mm' | null, tender: { payment_method: 'cash' | 'khqr'; cash_tendered_usd?: number; khqr_confirmed?: boolean }): void
+  (e: 'checkout', printFormat: 'a5' | '80mm' | null, tender: { payment_method: 'cash' | 'khqr'; cash_tendered_usd?: number; cash_tendered_khr?: number; change_currency?: 'USD' | 'KHR'; khqr_confirmed?: boolean }): void
 }>()
 
 const { storeConfig, storeNameEn, storeNameKm, storeAddress, storePhone, storeLogo } = useStoreBranding()
@@ -366,17 +398,33 @@ const { storeConfig, storeNameEn, storeNameKm, storeAddress, storePhone, storeLo
 const activePrintFormat = ref<'a5' | '80mm'>('a5')
 const paymentMethod = ref<'scan' | 'cash'>('scan')
 const cashReceivedUSD = ref<number | null>(null)
+const cashReceivedKHR = ref<number | null>(null)
+const changeCurrency = ref<'USD' | 'KHR'>('USD')
 const khqrConfirmed = ref(false)
-const canSubmit = computed(() => paymentMethod.value === 'cash'
-  ? typeof cashReceivedUSD.value === 'number' && Number.isFinite(cashReceivedUSD.value) &&
-    new Decimal(cashReceivedUSD.value).gte(props.cartTotal)
-  : khqrConfirmed.value)
+const totalTenderedKHR = computed(() => {
+  const usdVal = typeof cashReceivedUSD.value === 'number' && Number.isFinite(cashReceivedUSD.value) ? cashReceivedUSD.value : 0
+  const khrVal = typeof cashReceivedKHR.value === 'number' && Number.isFinite(cashReceivedKHR.value) ? cashReceivedKHR.value : 0
+  return new Decimal(usdVal).times(props.exchangeRate).plus(khrVal)
+})
+const canSubmit = computed(() => {
+  if (paymentMethod.value !== 'cash') return khqrConfirmed.value
+  const usdVal = cashReceivedUSD.value ?? 0
+  const khrVal = cashReceivedKHR.value ?? 0
+  if (!Number.isFinite(usdVal) || !Number.isFinite(khrVal) || usdVal < 0 || khrVal < 0) return false
+  if (props.cartTotal > 0 && usdVal === 0 && khrVal === 0) return false
+  return totalTenderedKHR.value.gte(props.cartTotalKHR)
+})
 
 function submit(shouldPrint: boolean) {
   if (props.isProcessing || !canSubmit.value) return
   const printFormat = shouldPrint ? activePrintFormat.value : null
   if (paymentMethod.value === 'cash') {
-    emit('checkout', printFormat, { payment_method: 'cash', cash_tendered_usd: Number(cashReceivedUSD.value) })
+    emit('checkout', printFormat, {
+      payment_method: 'cash',
+      cash_tendered_usd: Number(cashReceivedUSD.value || 0),
+      cash_tendered_khr: Number(cashReceivedKHR.value || 0),
+      change_currency: changeCurrency.value
+    })
   } else {
     emit('checkout', printFormat, { payment_method: 'khqr', khqr_confirmed: true })
   }
@@ -389,6 +437,8 @@ watch(() => props.modelValue, (open) => {
     activePrintFormat.value = props.storeSettings?.printFormat === '80mm' ? '80mm' : 'a5'
     paymentMethod.value = 'scan'
     cashReceivedUSD.value = null
+    cashReceivedKHR.value = null
+    changeCurrency.value = 'USD'
     khqrConfirmed.value = false
   }
 })
@@ -430,13 +480,14 @@ const addCashUSD = (amount: number) => {
   cashReceivedUSD.value = new Decimal(cashReceivedUSD.value || 0).plus(amount).toNumber()
 }
 
-const changeDueUSD = computed(() => {
-  if (paymentMethod.value !== 'cash' || !cashReceivedUSD.value) return 0
-  return Decimal.max(0, new Decimal(cashReceivedUSD.value).minus(props.cartTotal)).toDecimalPlaces(2).toNumber()
+const changeDueKHR = computed(() => {
+  if (paymentMethod.value !== 'cash') return 0
+  return Decimal.max(0, totalTenderedKHR.value.minus(props.cartTotalKHR)).toDecimalPlaces(0).toNumber()
 })
 
-const changeDueKHR = computed(() => {
-  return new Decimal(changeDueUSD.value).times(props.exchangeRate).toDecimalPlaces(0).toNumber()
+const changeDueUSD = computed(() => {
+  if (paymentMethod.value !== 'cash' || changeCurrency.value !== 'USD') return 0
+  return new Decimal(changeDueKHR.value).div(props.exchangeRate).toDecimalPlaces(2).toNumber()
 })
 
 const formatKHR = (val: number) => {

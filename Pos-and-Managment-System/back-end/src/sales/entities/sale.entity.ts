@@ -65,6 +65,9 @@ export class Sale {
   @Column({ name: 'change_khr', type: 'decimal', precision: 14, scale: 2, default: '0.00' })
   changeKhr: string;
 
+  @Column({ name: 'change_currency', type: 'varchar', length: 8, default: 'USD' })
+  changeCurrency: string;
+
   @Column({ name: 'amount_paid', type: 'decimal', precision: 12, scale: 4 })
   amountPaid: string;
 
