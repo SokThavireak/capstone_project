@@ -367,7 +367,7 @@
 import { ref, computed, watch } from 'vue'
 import Decimal from 'decimal.js'
 import { useStoreBranding } from '~/composables/useStoreBranding'
-import { checkoutLineAmounts, canSubmitCashTender } from '~/utils/saleWorkflow'
+import { checkoutLineAmounts, canSubmitCashTender, roundUSD } from '~/utils/saleWorkflow'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -506,7 +506,7 @@ const changeDueKHR = computed(() => {
 
 const changeDueUSD = computed(() => {
   if (paymentMethod.value !== 'cash' || changeCurrency.value !== 'USD') return 0
-  return rawSurplusKHR.value.div(props.exchangeRate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber()
+  return roundUSD(rawSurplusKHR.value.div(props.exchangeRate)).toNumber()
 })
 
 const formatKHR = (val: number) => {

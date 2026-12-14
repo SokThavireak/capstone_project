@@ -30,8 +30,6 @@ import {
 } from './dto/sales.dto';
 
 const usd = (amount: Decimal) => roundUSD(amount);
-const changeRoundUSD = (amount: Decimal) =>
-  amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 const khr100 = (amount: Decimal) =>
   amount.div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100);
 
@@ -273,7 +271,7 @@ export class SalesService {
           const excessUsd = Decimal.max(0, tenderedUsd.minus(grandTotal));
           if (excessUsd.gt(0)) {
             if (changeCurrency === 'USD') {
-              changeUsd = changeRoundUSD(excessUsd);
+              changeUsd = roundUSD(excessUsd);
               changeKhr = new Decimal(0);
               settlementRoundingAdjustment = changeUsd.minus(excessUsd);
             } else {
@@ -301,7 +299,7 @@ export class SalesService {
           if (excessKhr.gt(0)) {
             if (changeCurrency === 'USD') {
               const rawChangeUsd = excessKhr.div(FX_RATE);
-              changeUsd = changeRoundUSD(rawChangeUsd);
+              changeUsd = roundUSD(rawChangeUsd);
               changeKhr = new Decimal(0);
               settlementRoundingAdjustment = changeUsd.minus(rawChangeUsd);
             } else {
@@ -823,7 +821,7 @@ export class SalesService {
             const excessUsd = Decimal.max(0, tenderedUsd.minus(additionalPaymentUsd));
             if (excessUsd.gt(0)) {
               if (changeCurrency === 'USD') {
-                changeUsd = changeRoundUSD(excessUsd);
+                changeUsd = roundUSD(excessUsd);
                 settlementRoundingAdjustment = changeUsd.minus(excessUsd);
               } else {
                 const rawChangeKhr = excessUsd.times(FX_RATE);
@@ -849,7 +847,7 @@ export class SalesService {
             if (excessKhr.gt(0)) {
               if (changeCurrency === 'USD') {
                 const rawChangeUsd = excessKhr.div(FX_RATE);
-                changeUsd = changeRoundUSD(rawChangeUsd);
+                changeUsd = roundUSD(rawChangeUsd);
                 settlementRoundingAdjustment = changeUsd.minus(rawChangeUsd);
               } else {
                 changeKhr = roundKHR(excessKhr);

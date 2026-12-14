@@ -415,9 +415,10 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
     change_currency: 'USD',
   }));
   assert.equal(usdAdjSale.change_currency, 'USD');
+  assert.equal(usdAdjSale.change_usd, 0.03);
   assert.equal(usdAdjSale.settlement_rounding_adjustment_currency, 'USD');
   assert.equal(usdAdjSale.settlement_rounding_adjustment_khr, 0);
-  assert.ok(usdAdjSale.settlement_rounding_adjustment_usd < 0);
+  assert.ok(usdAdjSale.settlement_rounding_adjustment_usd > 0);
 
   const reportDashboard = await read(request('/reports/dashboard'));
   assert.equal(typeof reportDashboard.khr_invoice_rounding_adjustment, 'number');
@@ -425,7 +426,7 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal(typeof reportDashboard.settlement_rounding_adjustment_khr, 'number');
   assert.equal(typeof reportDashboard.refund_rounding_adjustment_usd, 'number');
   assert.equal(typeof reportDashboard.refund_rounding_adjustment_khr, 'number');
-  assert.ok(reportDashboard.settlement_rounding_adjustment_usd < 0);
+  assert.ok(reportDashboard.settlement_rounding_adjustment_usd > 0);
   assert.ok(reportDashboard.settlement_summary.khr_settled_total >= 4800);
   const reportCsvExport = await read(request('/reports/export/sales', 'POST'));
   assert.match(reportCsvExport.csv_content, /Invoice Status,Replaces Sale ID,Replaced By Sale ID,Transferred Payment USD,Additional Payment USD,Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj USD,Settlement Rounding Adj KHR,Refund Rounding Adj USD,Refund Rounding Adj KHR/);
@@ -433,7 +434,7 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const usdAdjRow = reportCsvExport.csv_content.split('\n').find(line => line.startsWith(usdAdjSale.reference_no + ','));
   assert.ok(usdAdjRow, 'Expected USD-change sale row in CSV export');
   const usdAdjCols = parse(usdAdjRow)[0];
-  assert.equal(usdAdjCols[17], '-0.0044');
+  assert.equal(usdAdjCols[17], '0.0056');
   assert.equal(usdAdjCols[18], '0.0000');
 
   // Zero-total (100% discount) cash sale
