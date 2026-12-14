@@ -461,7 +461,7 @@ export class SalesService {
     const refById = new Map(sales.map((s) => [s.id, s.referenceNo]));
     const missingReplacesIds = sales
       .map((s) => s.replacesSaleId)
-      .filter((id): id is number => Boolean(id) && !refById.has(id));
+      .filter((id): id is number => typeof id === 'number' && !refById.has(id));
     if (missingReplacesIds.length > 0) {
       const origs = await this.saleRepo
         .createQueryBuilder('o')
