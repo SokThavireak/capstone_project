@@ -61,6 +61,15 @@ export class RefundRequest {
   @Column({ name: 'authorized_amount', type: 'decimal', precision: 12, scale: 4 })
   authorizedAmount: string;
 
+  @Column({ name: 'payout_currency', type: 'varchar', length: 8, default: 'USD' })
+  payoutCurrency: 'USD' | 'KHR';
+
+  @Column({ name: 'authorized_payout_amount', type: 'decimal', precision: 14, scale: 4, nullable: true })
+  authorizedPayoutAmount: string | null;
+
+  @Column({ name: 'refund_rounding_adjustment', type: 'decimal', precision: 14, scale: 4, default: '0.0000' })
+  refundRoundingAdjustment: string;
+
   @Column({ type: 'text', default: '' })
   reason: string;
 

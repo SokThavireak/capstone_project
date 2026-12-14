@@ -21,6 +21,15 @@ export class SaleReturn {
   @Column({ name: 'total_refund', type: 'decimal', precision: 12, scale: 4 })
   totalRefund: string;
 
+  @Column({ name: 'payout_currency', type: 'varchar', length: 8, default: 'USD' })
+  payoutCurrency: 'USD' | 'KHR';
+
+  @Column({ name: 'payout_amount', type: 'decimal', precision: 14, scale: 4, nullable: true })
+  payoutAmount: string | null;
+
+  @Column({ name: 'refund_rounding_adjustment', type: 'decimal', precision: 14, scale: 4, default: '0.0000' })
+  refundRoundingAdjustment: string;
+
   @Column({ type: 'text', default: '' })
   reason: string;
 

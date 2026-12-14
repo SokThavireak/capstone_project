@@ -144,6 +144,10 @@ export class CreateReturnDto {
   @IsOptional()
   reason?: string;
 
+  @IsIn(['USD', 'KHR'])
+  @IsOptional()
+  payout_currency?: 'USD' | 'KHR';
+
   @IsString()
   @IsOptional()
   idempotency_key?: string;

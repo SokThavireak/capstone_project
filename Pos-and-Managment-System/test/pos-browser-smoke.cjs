@@ -56,6 +56,7 @@ try {
     await quantity.blur();
     await page.keyboard.press('F2');
     await page.getByRole('button',{name:'Cash Payment'}).click();
+    assert.equal(await page.locator('#confirmPrintBtn').isDisabled(), false, 'Exact USD tender ($67.50) must be confirmable even when KHR rounds up to 276,800');
     await page.getByPlaceholder('0.00',{exact:true}).fill('70');
     await page.getByText('$2.50',{exact:true}).first().waitFor();
     await page.getByRole('button',{name:'80mm Thermal Slip'}).click();
@@ -88,7 +89,7 @@ try {
     assert.equal(sales.length,1);
     const balance = async () => (await (await call('/products/'+product.id,'GET',undefined,cookie)).json()).stock;
     assert.equal(await balance(),8.5);
-    console.log('BROWSER Sold 1.5 m at $67.50 / KHR 276,750; $2.50 change. Retry reused the key and issued one sale. Thermal print dispatch reached the browser.');
+    console.log('BROWSER Sold 1.5 m at $67.50 / KHR 276,800; $2.50 change. Retry reused the key and issued one sale. Thermal print dispatch reached the browser.');
 
     step = 'owner invoice';
     const ownerPage = await owner.newPage();

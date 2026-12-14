@@ -187,12 +187,21 @@
             <h4 class="text-xs font-semibold uppercase tracking-wider text-stone-500">Refund Requests</h4>
             <div v-for="req in refundRequests" :key="req.id" class="p-3 rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200/70 dark:border-stone-700/60 space-y-2 text-xs">
               <div class="flex items-center justify-between gap-2">
-                <span class="font-mono font-bold text-stone-900 dark:text-stone-100">#{{ req.id }} · ${{ Number(req.authorized_amount || 0).toFixed(2) }}</span>
+                <span class="font-mono font-bold text-stone-900 dark:text-stone-100">
+                  #{{ req.id }} ·
+                  <template v-if="req.payout_currency === 'KHR'">៛{{ Number(req.authorized_payout_amount || 0).toLocaleString() }} (USD ${{ Number(req.authorized_amount || 0).toFixed(2) }})</template>
+                  <template v-else>${{ Number(req.authorized_amount || 0).toFixed(2) }}</template>
+                </span>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase" :class="req.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : req.status === 'PENDING_APPROVAL' || req.status === 'STALE' ? 'bg-amber-100 text-amber-800' : req.status === 'COMPLETED' ? 'bg-sky-100 text-sky-800' : 'bg-rose-100 text-rose-800'">
                   {{ req.status }}
                 </span>
               </div>
-              <p class="text-stone-500">{{ req.reason || 'Customer return' }}</p>
+              <p class="text-stone-500">
+                {{ req.reason || 'Customer return' }}
+                <span v-if="req.payout_currency === 'KHR' && Number(req.refund_rounding_adjustment || 0) !== 0" class="font-mono text-[11px] text-amber-700 dark:text-amber-400 ml-1">
+                  (Rounding adj: {{ Number(req.refund_rounding_adjustment) > 0 ? '+' : '' }}{{ Number(req.refund_rounding_adjustment) }} KHR)
+                </span>
+              </p>
               <div class="flex flex-wrap gap-2 pt-1">
                 <button
                   v-if="isAdmin && (req.status === 'PENDING_APPROVAL' || req.status === 'STALE')"
@@ -290,14 +299,34 @@
           </div>
         </div>
 
-        <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-5 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
+        <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-4 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
           <div>
             <span class="text-xs uppercase font-medium text-stone-500">Refund Amount Due:</span>
-            <p class="text-xl font-bold font-mono text-[#8B263E] dark:text-[#E6C98A]">${{ refund.usd.toFixed(2) }}</p>
+            <p class="text-xl font-bold font-mono text-[#8B263E] dark:text-[#E6C98A]">
+              <template v-if="returnPayoutCurrency === 'KHR'">៛{{ refund.khr.toLocaleString() }}</template>
+              <template v-else>${{ refund.usd.toFixed(2) }}</template>
+            </p>
           </div>
-          <div class="text-right text-xs text-stone-500">
-            <span>In KHR (approx):</span>
-            <p class="font-bold text-sm text-[#C5A059]">៛{{ refund.khr.toLocaleString() }}</p>
+          <div class="text-right text-xs text-stone-500 space-y-1">
+            <div class="flex items-center justify-end gap-1">
+              <span class="mr-1 font-medium">Payout:</span>
+              <button
+                type="button"
+                @click="returnPayoutCurrency = 'USD'"
+                :class="returnPayoutCurrency === 'USD' ? 'bg-[#8B263E] text-white' : 'bg-stone-200 dark:bg-stone-800 text-stone-600 dark:text-stone-300'"
+                class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] cursor-pointer"
+              >USD</button>
+              <button
+                type="button"
+                @click="returnPayoutCurrency = 'KHR'"
+                :class="returnPayoutCurrency === 'KHR' ? 'bg-[#8B263E] text-white' : 'bg-stone-200 dark:bg-stone-800 text-stone-600 dark:text-stone-300'"
+                class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] cursor-pointer"
+              >KHR</button>
+            </div>
+            <p class="font-mono font-bold text-xs text-[#C5A059]">
+              <template v-if="returnPayoutCurrency === 'KHR'">Nominal: ${{ refund.usd.toFixed(2) }}</template>
+              <template v-else>In KHR: ៛{{ refund.khr.toLocaleString() }}</template>
+            </p>
           </div>
         </div>
 
@@ -398,11 +427,13 @@ const showReturnModal = ref(false)
 const returnItemsState = ref([])
 const submittingReturn = ref(false)
 const returnOperationKey = ref('')
+const returnPayoutCurrency = ref('USD')
 
 const getReturnStorageKey = (id) => `pidan_pending_return_${id}`
 
 const openReturnModal = () => {
   if (!sale.value) return
+  returnPayoutCurrency.value = sale.value.settlement_currency === 'KHR' ? 'KHR' : 'USD'
   if (import.meta.client) {
     const existingKey = sessionStorage.getItem(getReturnStorageKey(sale.value.id))
     returnOperationKey.value = existingKey || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
@@ -442,7 +473,8 @@ const submitReturn = async () => {
         invoice.id,
         returnLines(returnItemsState.value),
         undefined,
-        returnOperationKey.value || undefined
+        returnOperationKey.value || undefined,
+        returnPayoutCurrency.value
       )
       if (import.meta.client) {
         sessionStorage.removeItem(getReturnStorageKey(invoice.id))
@@ -451,13 +483,17 @@ const submitReturn = async () => {
       loadedSale.value = result.sale
       showReturnModal.value = false
       void refreshCatalog().catch(() => {})
-      await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
+      const payoutLabel = result.payout_currency === 'KHR'
+        ? `៛${Number(result.payout_amount ?? 0).toLocaleString()} ($${result.total_refund.toFixed(2)})`
+        : `$${result.total_refund.toFixed(2)}`
+      await showAlert(`Refund of ${payoutLabel} recorded.`, 'Return Processed', 'success')
     } else {
       const createdReq = await requestRefund(
         invoice.id,
         returnLines(returnItemsState.value),
         'Customer return',
-        returnOperationKey.value || undefined
+        returnOperationKey.value || undefined,
+        returnPayoutCurrency.value
       )
       if (import.meta.client) {
         sessionStorage.removeItem(getReturnStorageKey(invoice.id))
@@ -465,7 +501,10 @@ const submitReturn = async () => {
       returnOperationKey.value = ''
       showReturnModal.value = false
       await reloadRefundRequests(invoice.id)
-      await showAlert(`Refund request #${createdReq.id} ($${Number(createdReq.authorized_amount).toFixed(2)}) submitted for administrator approval.`, 'Refund Request Submitted', 'success')
+      const reqLabel = createdReq.payout_currency === 'KHR'
+        ? `៛${Number(createdReq.authorized_payout_amount ?? 0).toLocaleString()} ($${Number(createdReq.authorized_amount).toFixed(2)})`
+        : `$${Number(createdReq.authorized_amount).toFixed(2)}`
+      await showAlert(`Refund request #${createdReq.id} (${reqLabel}) submitted for administrator approval.`, 'Refund Request Submitted', 'success')
     }
   } catch (error) {
     if (error?.statusCode === 400 || error?.statusCode === 409) {

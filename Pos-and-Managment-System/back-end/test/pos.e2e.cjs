@@ -430,10 +430,44 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 40999 })).status, 400);
   assert.equal((await request('/sales', 'POST', { items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41050 })).status, 400);
   assert.equal((await request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 100 })).status, 400);
-  // $0.01 paid in USD, $0.16 -> 700 KHR, $0.99 -> 4100 KHR
+  // $0.01 paid in USD, $0.16 -> 700 KHR (with full KHR refund reconciliation), $0.99 -> 4100 KHR
   assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 0.01 }))).change_usd, 0);
-  assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 16 }], payment_method: 'cash', cash_tendered_khr: 700 }))).totalKHR, 700);
+  const khr016Sale = await read(request('/sales', 'POST', {
+    items: [{ product_id: pCent.id, quantity: 16 }], payment_method: 'cash', cash_tendered_khr: 700,
+  }, { Cookie: cashierBCookie }));
+  assert.equal(khr016Sale.total, 0.16);
+  assert.equal(khr016Sale.totalKHR, 700);
+  assert.equal(khr016Sale.settlement_currency, 'KHR');
+  assert.equal(khr016Sale.payable_amount, 700);
+  assert.equal(khr016Sale.khr_rounding_adjustment, 44);
+  const khr016Req = await read(request(`/sales/${khr016Sale.id}/refund-requests`, 'POST', {
+    items: [{ sale_line_id: khr016Sale.items[0].saleLineId, quantity: 16 }],
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
+  assert.equal(khr016Req.payout_currency, 'KHR');
+  assert.equal(khr016Req.authorized_payout_amount, 700);
+  assert.equal(khr016Req.refund_rounding_adjustment, 44);
+  const khr016Approved = await read(request(`/refund-requests/${khr016Req.id}/approve`, 'POST'));
+  assert.equal(khr016Approved.payout_currency, 'KHR');
+  assert.equal(khr016Approved.authorized_payout_amount, 700);
+  const khr016Exec = await read(request(`/refund-requests/${khr016Req.id}/execute`, 'POST', undefined, {
+    'Idempotency-Key': randomUUID(), Cookie: cashierBCookie,
+  }));
+  assert.equal(khr016Exec.total_refund, 0.16);
+  assert.equal(khr016Exec.payout_currency, 'KHR');
+  assert.equal(khr016Exec.payout_amount, 700);
+  assert.equal(khr016Exec.refund_rounding_adjustment, 44);
   assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 99 }], payment_method: 'cash', cash_tendered_khr: 4100 }))).totalKHR, 4100);
+
+  // Reports & CSV export must expose stored settlement and rounding adjustments
+  const reportDashboard = await read(request('/reports/dashboard'));
+  assert.equal(typeof reportDashboard.khr_invoice_rounding_adjustment, 'number');
+  assert.equal(typeof reportDashboard.settlement_rounding_adjustment, 'number');
+  assert.equal(typeof reportDashboard.refund_rounding_adjustment, 'number');
+  assert.ok(reportDashboard.refund_rounding_adjustment >= 44);
+  assert.ok(reportDashboard.settlement_summary.khr_settled_total >= 4800);
+  const reportCsvExport = await read(request('/reports/export/sales', 'POST'));
+  assert.match(reportCsvExport.csv_content, /Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj KHR,Refund Rounding Adj KHR/);
+  assert.match(reportCsvExport.csv_content, /KHR,700,0\.00,0\.0000,44\.0000,refund/);
 
   // Zero-total (100% discount) cash sale
   const zeroSale = await read(request('/sales', 'POST', {

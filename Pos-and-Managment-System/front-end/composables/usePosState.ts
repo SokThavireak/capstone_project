@@ -429,11 +429,14 @@ export const usePosState = () => {
     saleId: number | string,
     items: { sale_line_id: number; quantity: number }[],
     reason?: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    payoutCurrency?: 'USD' | 'KHR'
   ) => {
     const headers: Record<string, string> = {}
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
-    return await api.post<any>(`/sales/${saleId}/refund-requests`, { items, reason }, headers)
+    const body: Record<string, any> = { items, reason }
+    if (payoutCurrency) body.payout_currency = payoutCurrency
+    return await api.post<any>(`/sales/${saleId}/refund-requests`, body, headers)
   }
 
   const fetchRefundRequests = async (saleId: number | string) => {
@@ -460,13 +463,23 @@ export const usePosState = () => {
     saleId: number | string,
     returnedItems: { sale_line_id: number; quantity: number }[],
     reason?: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    payoutCurrency?: 'USD' | 'KHR'
   ) => {
     const headers: Record<string, string> = {}
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
-    const res = await api.post<{ sale: SaleRecord; return_id: number; total_refund: number }>(
+    const body: Record<string, any> = { items: returnedItems, reason }
+    if (payoutCurrency) body.payout_currency = payoutCurrency
+    const res = await api.post<{
+      sale: SaleRecord
+      return_id: number
+      total_refund: number
+      payout_currency?: 'USD' | 'KHR'
+      payout_amount?: number
+      refund_rounding_adjustment?: number
+    }>(
       `/sales/${saleId}/returns`,
-      { items: returnedItems, reason },
+      body,
       headers
     )
     const idx = sales.value.findIndex((s) => String(s.id) === String(saleId))

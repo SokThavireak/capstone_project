@@ -101,3 +101,25 @@ export function refundPreview(items: ReturnItem[], rate: Amount, invoice?: { pai
   const refund = invoice ? Decimal.min(total, Decimal.max(0, new Decimal(invoice.paid).minus(invoice.refunded))) : total
   return { usd: refund.toNumber(), khr: toKHR(refund, rate) }
 }
+
+export function canSubmitCashTender(params: {
+  cartTotal: number
+  cartTotalKHR: number
+  exchangeRate: number
+  cashReceivedUSD: number | string | null | undefined
+  cashReceivedKHR: number | string | null | undefined
+}) {
+  const parse = (value: number | string | null | undefined) => {
+    if (value === null || value === undefined || value === '') return 0
+    const parsed = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(parsed) ? parsed : Number.NaN
+  }
+  const usdVal = parse(params.cashReceivedUSD)
+  const khrVal = parse(params.cashReceivedKHR)
+  if (!Number.isFinite(usdVal) || !Number.isFinite(khrVal) || usdVal < 0 || khrVal < 0) return false
+  if (khrVal > 0 && (!Number.isInteger(khrVal) || khrVal % 100 !== 0)) return false
+  if (params.cartTotal > 0 && usdVal === 0 && khrVal === 0) return false
+  if (khrVal === 0) return new Decimal(usdVal).gte(params.cartTotal)
+  if (params.cartTotal > 0 && params.cartTotalKHR === 0) return false
+  return new Decimal(usdVal).times(params.exchangeRate).plus(khrVal).gte(params.cartTotalKHR)
+}

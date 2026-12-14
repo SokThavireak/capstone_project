@@ -71,3 +71,14 @@ test('an uncertain checkout survives network failures and a blocked retry until 
   assert.equal(checkoutMayHaveSaved(401, true), true)
   assert.equal(checkoutMayHaveSaved(409, true), false)
 })
+
+test('cash tender allows exact USD when KHR rounds up and enforces 100-riel multiples for KHR', () => {
+  const { canSubmitCashTender } = workflow
+  assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 67.5, cashReceivedKHR: null }), true)
+  assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 67.5, cashReceivedKHR: '' }), true)
+  assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 67.49, cashReceivedKHR: null }), false)
+  assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 0, cashReceivedKHR: 276800 }), true)
+  assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 0, cashReceivedKHR: 276750 }), false)
+  assert.equal(canSubmitCashTender({ cartTotal: 0.01, cartTotalKHR: 0, exchangeRate: 4100, cashReceivedUSD: 0, cashReceivedKHR: 100 }), false)
+  assert.equal(canSubmitCashTender({ cartTotal: 0.01, cartTotalKHR: 0, exchangeRate: 4100, cashReceivedUSD: 0.01, cashReceivedKHR: 0 }), true)
+})

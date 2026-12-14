@@ -85,6 +85,11 @@ export class ReportsService {
     let grossRevenue = new Decimal(0);
     let refundsTotal = new Decimal(0);
     let totalCost = new Decimal(0);
+    let invoiceRoundingAdjKhr = new Decimal(0);
+    let settlementRoundingAdjKhr = new Decimal(0);
+    let refundRoundingAdjKhr = new Decimal(0);
+    let usdSettledTotal = new Decimal(0);
+    let khrSettledTotal = new Decimal(0);
     const dailySales = new Map<string, Decimal>();
     const addDailyRevenue = (createdAt: Date, amount: Decimal) => {
       const day = businessDate.format(createdAt);
@@ -94,12 +99,20 @@ export class ReportsService {
     for (const s of sales) {
       grossRevenue = grossRevenue.plus(s.total);
       addDailyRevenue(s.createdAt, new Decimal(s.total));
+      invoiceRoundingAdjKhr = invoiceRoundingAdjKhr.plus(s.khrRoundingAdjustment || 0);
+      settlementRoundingAdjKhr = settlementRoundingAdjKhr.plus(s.settlementRoundingAdjustment || 0);
+      if (s.settlementCurrency === 'KHR') {
+        khrSettledTotal = khrSettledTotal.plus(s.payableAmount ?? s.totalKHR);
+      } else {
+        usdSettledTotal = usdSettledTotal.plus(s.payableAmount ?? s.total);
+      }
       for (const l of s.items || []) {
         totalCost = totalCost.plus(new Decimal(l.cost).times(l.quantity));
       }
     }
     for (const refund of refunds) {
       refundsTotal = refundsTotal.plus(refund.totalRefund);
+      refundRoundingAdjKhr = refundRoundingAdjKhr.plus(refund.refundRoundingAdjustment || 0);
       addDailyRevenue(refund.createdAt, new Decimal(refund.totalRefund).negated());
     }
     for (const { return_quantity, original_cost } of returnLines) {
@@ -129,6 +142,13 @@ export class ReportsService {
         ? margin.div(netRevenue).times(100).toDecimalPlaces(0).toNumber()
         : 0,
       sales_count: sales.length,
+      khr_invoice_rounding_adjustment: Number(invoiceRoundingAdjKhr.toFixed(2)),
+      settlement_rounding_adjustment: Number(settlementRoundingAdjKhr.toFixed(4)),
+      refund_rounding_adjustment: Number(refundRoundingAdjKhr.toFixed(4)),
+      settlement_summary: {
+        usd_settled_total: Number(usdSettledTotal.toFixed(2)),
+        khr_settled_total: Number(khrSettledTotal.toFixed(0)),
+      },
       daily_sales: [...dailySales]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([date, net]) => ({ date, net_revenue: Number(net.toFixed(2)) })),
@@ -138,6 +158,10 @@ export class ReportsService {
         customer_name: s.customerName,
         total: Number(s.total),
         returned_total: Number(s.returnedTotal),
+        settlement_currency: s.settlementCurrency || 'USD',
+        payable_amount: s.payableAmount !== null && s.payableAmount !== undefined ? Number(s.payableAmount) : Number(s.total),
+        khr_rounding_adjustment: Number(s.khrRoundingAdjustment || 0),
+        settlement_rounding_adjustment: Number(s.settlementRoundingAdjustment || 0),
         payment_method: s.paymentMethod,
         sale_status: s.saleStatus,
         created_at: s.createdAt.toISOString(),
@@ -176,35 +200,57 @@ export class ReportsService {
         .addSelect('r.referenceNo', 'reference')
         .addSelect('r.createdAt', 'date')
         .addSelect('r.totalRefund', 'amount')
+        .addSelect('r.payoutCurrency', 'payoutCurrency')
+        .addSelect('r.payoutAmount', 'payoutAmount')
+        .addSelect('r.refundRoundingAdjustment', 'refundRoundingAdjustment')
         .addSelect('r.actorName', 'cashier')
         .addSelect('s.customerName', 'customer')
-        .addSelect('s.paymentMethod', 'payment'), range);
+        .addSelect('s.paymentMethod', 'payment')
+        .addSelect('s.settlementCurrency', 'settlementCurrency'), range);
       const [sales, refunds] = await Promise.all([
         salesQuery.getMany(),
         refundsQuery.getRawMany<{
           id: number; reference: string; date: Date; amount: string;
-          cashier: string; customer: string | null; payment: string | null;
+          payoutCurrency: string | null; payoutAmount: string | null; refundRoundingAdjustment: string | null;
+          cashier: string; customer: string | null; payment: string | null; settlementCurrency: string | null;
         }>(),
       ]);
       const header =
-        'Reference,Date,Customer,Payment Method,Total USD,Refunded USD,Net USD,Status,Cashier,Event,Return ID';
+        'Reference,Date,Customer,Payment Method,Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj KHR,Refund Rounding Adj KHR,Status,Cashier,Event,Return ID';
       const rows = [
-        ...sales.map(sale => ({
-          date: sale.createdAt,
-          columns: [
-            sale.referenceNo, sale.createdAt.toISOString(), csvText(sale.customerName), csvText(sale.paymentMethod),
-            new Decimal(sale.total).toFixed(2), '0.00', new Decimal(sale.total).toFixed(2),
-            sale.saleStatus, csvText(sale.cashierName), 'Sale', '',
-          ],
-        })),
-        ...refunds.map(refund => ({
-          date: refund.date,
-          columns: [
-            refund.reference, refund.date.toISOString(), csvText(refund.customer), csvText(refund.payment),
-            '0.00', new Decimal(refund.amount).toFixed(2), new Decimal(refund.amount).negated().toFixed(2),
-            'refund', csvText(refund.cashier), 'Refund', String(refund.id),
-          ],
-        })),
+        ...sales.map(sale => {
+          const settlementCurrency = sale.settlementCurrency || 'USD';
+          const payable = new Decimal(sale.payableAmount ?? sale.total).toFixed(settlementCurrency === 'KHR' ? 0 : 2);
+          return {
+            date: sale.createdAt,
+            columns: [
+              sale.referenceNo, sale.createdAt.toISOString(), csvText(sale.customerName), csvText(sale.paymentMethod),
+              settlementCurrency, payable,
+              new Decimal(sale.total).toFixed(2), '0.00', new Decimal(sale.total).toFixed(2),
+              '', '',
+              new Decimal(sale.khrRoundingAdjustment || 0).toFixed(2),
+              new Decimal(sale.settlementRoundingAdjustment || 0).toFixed(4),
+              '0.0000',
+              sale.saleStatus, csvText(sale.cashierName), 'Sale', '',
+            ],
+          };
+        }),
+        ...refunds.map(refund => {
+          const payoutCurrency = refund.payoutCurrency || 'USD';
+          const payoutAmount = new Decimal(refund.payoutAmount ?? refund.amount).toFixed(payoutCurrency === 'KHR' ? 0 : 2);
+          return {
+            date: refund.date,
+            columns: [
+              refund.reference, refund.date.toISOString(), csvText(refund.customer), csvText(refund.payment),
+              refund.settlementCurrency || 'USD', '',
+              '0.00', new Decimal(refund.amount).toFixed(2), new Decimal(refund.amount).negated().toFixed(2),
+              payoutCurrency, payoutAmount,
+              '0.00', '0.0000',
+              new Decimal(refund.refundRoundingAdjustment || 0).toFixed(4),
+              'refund', csvText(refund.cashier), 'Refund', String(refund.id),
+            ],
+          };
+        }),
       ].sort((left, right) => right.date.getTime() - left.date.getTime());
       csvContent = [header, ...rows.map(row => row.columns.join(','))].join('\n');
     } else if (type === 'inventory') {

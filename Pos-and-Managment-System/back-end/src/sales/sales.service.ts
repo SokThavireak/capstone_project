@@ -582,7 +582,74 @@ export class SalesService {
     return { totalRefund, returnLines };
   }
 
-  private hashReturnPayload(saleId: number, items: Array<{ sale_line_id: number; quantity: number }>, reason?: string) {
+  private willAllLinesBeReturned(
+    sale: Sale,
+    returnLines: Array<{ saleLine: SaleLine; qty: Decimal }>,
+  ) {
+    const qtyByLineId = new Map<number, Decimal>(
+      returnLines.map((rl) => [rl.saleLine.id, rl.qty]),
+    );
+    return (sale.items || []).every((line) => {
+      const nextReturned = new Decimal(line.returnedQuantity).plus(
+        qtyByLineId.get(line.id) ?? 0,
+      );
+      return nextReturned.equals(new Decimal(line.quantity));
+    });
+  }
+
+  private async getAlreadyRefundedKhr(manager: EntityManager, saleId: number) {
+    const existingKhrReturns = await manager.find(SaleReturn, {
+      where: { saleId, payoutCurrency: 'KHR' },
+    });
+    return existingKhrReturns.reduce(
+      (sum, ret) => sum.plus(new Decimal(ret.payoutAmount ?? 0)),
+      new Decimal(0),
+    );
+  }
+
+  private computeReturnPayout(
+    sale: Sale,
+    totalRefund: Decimal,
+    requestedCurrency: 'USD' | 'KHR' | undefined,
+    alreadyRefundedKhr: Decimal,
+    allReturned: boolean,
+  ) {
+    const payoutCurrency: 'USD' | 'KHR' =
+      requestedCurrency || (sale.settlementCurrency === 'KHR' ? 'KHR' : 'USD');
+
+    if (payoutCurrency === 'USD') {
+      const payoutAmount = roundUSD(totalRefund);
+      return {
+        payoutCurrency,
+        payoutAmount,
+        refundRoundingAdjustment: new Decimal(0),
+      };
+    }
+
+    const saleRate = new Decimal(sale.exchangeRate);
+    const rawKhr = totalRefund.times(saleRate);
+    let payoutAmount = roundKHR(rawKhr);
+    if (sale.settlementCurrency === 'KHR') {
+      const originalPayableKhr = new Decimal(sale.payableAmount ?? sale.totalKHR);
+      const remainingKhr = Decimal.max(0, originalPayableKhr.minus(alreadyRefundedKhr));
+      payoutAmount = allReturned
+        ? remainingKhr
+        : Decimal.min(payoutAmount, remainingKhr);
+    }
+    const refundRoundingAdjustment = payoutAmount.minus(rawKhr);
+    return {
+      payoutCurrency,
+      payoutAmount,
+      refundRoundingAdjustment,
+    };
+  }
+
+  private hashReturnPayload(
+    saleId: number,
+    items: Array<{ sale_line_id: number; quantity: number }>,
+    reason?: string,
+    payoutCurrency?: 'USD' | 'KHR',
+  ) {
     const sortedItems = [...items].sort((a, b) => a.sale_line_id - b.sale_line_id);
     return createHash('sha256')
       .update(
@@ -593,6 +660,7 @@ export class SalesService {
             quantity: new Decimal(i.quantity).toFixed(4),
           })),
           reason: reason?.trim() || '',
+          payout_currency: payoutCurrency || null,
         }),
       )
       .digest('hex');
@@ -611,7 +679,7 @@ export class SalesService {
     if (idempotencyKey.length > 128) {
       throw new BadRequestException('Refund operation key cannot exceed 128 characters');
     }
-    const payloadHash = this.hashReturnPayload(saleId, dto.items, dto.reason);
+    const payloadHash = this.hashReturnPayload(saleId, dto.items, dto.reason, dto.payout_currency);
 
     return this.dataSource.transaction(async (manager) => {
       await manager.query(
@@ -632,7 +700,15 @@ export class SalesService {
         return this.mapRefundRequest(existing);
       }
 
-      const { totalRefund } = this.computeReturnTotals(sale, dto.items);
+      const { totalRefund, returnLines } = this.computeReturnTotals(sale, dto.items);
+      const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+      const payout = this.computeReturnPayout(
+        sale,
+        totalRefund,
+        dto.payout_currency,
+        alreadyRefundedKhr,
+        this.willAllLinesBeReturned(sale, returnLines),
+      );
       const saved = await manager.save(
         RefundRequest,
         manager.create(RefundRequest, {
@@ -646,6 +722,9 @@ export class SalesService {
             quantity: Number(i.quantity),
           })),
           authorizedAmount: totalRefund.toFixed(4),
+          payoutCurrency: payout.payoutCurrency,
+          authorizedPayoutAmount: payout.payoutAmount.toFixed(4),
+          refundRoundingAdjustment: payout.refundRoundingAdjustment.toFixed(4),
           reason: dto.reason?.trim() || 'Customer return',
           idempotencyKey,
           payloadHash,
@@ -660,8 +739,14 @@ export class SalesService {
           action: 'REFUND_REQUESTED',
           entityType: 'refund_request',
           entityId: saved.id,
-          description: `Requested refund of $${totalRefund.toFixed(2)} on ${sale.referenceNo}`,
-          metadata: { saleId: sale.id, authorizedAmount: Number(totalRefund.toFixed(2)) },
+          description: `Requested refund of $${totalRefund.toFixed(2)} (${payout.payoutCurrency} ${payout.payoutAmount.toFixed(payout.payoutCurrency === 'KHR' ? 0 : 2)}) on ${sale.referenceNo}`,
+          metadata: {
+            saleId: sale.id,
+            authorizedAmount: Number(totalRefund.toFixed(2)),
+            payoutCurrency: payout.payoutCurrency,
+            authorizedPayoutAmount: Number(payout.payoutAmount.toFixed(payout.payoutCurrency === 'KHR' ? 0 : 2)),
+            refundRoundingAdjustment: Number(payout.refundRoundingAdjustment.toFixed(4)),
+          },
         },
         manager,
       );
@@ -704,8 +789,19 @@ export class SalesService {
         .where('sl.saleId = :saleId', { saleId: sale.id })
         .orderBy('sl.id', 'ASC')
         .getMany();
-      const { totalRefund } = this.computeReturnTotals(sale, req.itemsJson);
+      const { totalRefund, returnLines } = this.computeReturnTotals(sale, req.itemsJson);
+      const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+      const payout = this.computeReturnPayout(
+        sale,
+        totalRefund,
+        req.payoutCurrency,
+        alreadyRefundedKhr,
+        this.willAllLinesBeReturned(sale, returnLines),
+      );
       req.authorizedAmount = totalRefund.toFixed(4);
+      req.payoutCurrency = payout.payoutCurrency;
+      req.authorizedPayoutAmount = payout.payoutAmount.toFixed(4);
+      req.refundRoundingAdjustment = payout.refundRoundingAdjustment.toFixed(4);
       req.status = 'APPROVED';
       req.approvedById = actor.id;
       req.approvedByName = actor.name;
@@ -799,12 +895,20 @@ export class SalesService {
           where: { id: req.saleReturnId },
         });
         if (existingReturn && existingReturn.idempotencyKey === idempotencyKey) {
+          const retCurrency = existingReturn.payoutCurrency || 'USD';
           return {
             stale: false as const,
             payload: {
               sale: this.mapSale(sale, actor),
               return_id: existingReturn.id,
               total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
+              payout_currency: retCurrency,
+              payout_amount: Number(
+                new Decimal(existingReturn.payoutAmount ?? existingReturn.totalRefund).toFixed(
+                  retCurrency === 'KHR' ? 0 : 2,
+                ),
+              ),
+              refund_rounding_adjustment: Number(new Decimal(existingReturn.refundRoundingAdjustment || 0).toFixed(4)),
               refund_request: this.mapRefundRequest(req),
             },
           };
@@ -816,8 +920,21 @@ export class SalesService {
         throw new ConflictException(`Refund request must be APPROVED before execution (current: ${req.status})`);
       }
 
-      const { totalRefund } = this.computeReturnTotals(sale, req.itemsJson);
-      if (!totalRefund.eq(new Decimal(req.authorizedAmount))) {
+      const { totalRefund, returnLines } = this.computeReturnTotals(sale, req.itemsJson);
+      const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+      const payout = this.computeReturnPayout(
+        sale,
+        totalRefund,
+        req.payoutCurrency,
+        alreadyRefundedKhr,
+        this.willAllLinesBeReturned(sale, returnLines),
+      );
+      const expectedPayout = new Decimal(req.authorizedPayoutAmount ?? req.authorizedAmount);
+      if (
+        !totalRefund.eq(new Decimal(req.authorizedAmount)) ||
+        !payout.payoutAmount.eq(expectedPayout) ||
+        (req.payoutCurrency || 'USD') !== payout.payoutCurrency
+      ) {
         req.status = 'STALE';
         await manager.save(RefundRequest, req);
         return {
@@ -830,10 +947,10 @@ export class SalesService {
       const execResult = await this.executeReturnInTx(
         manager,
         sale,
-        { items: req.itemsJson, reason: req.reason },
+        { items: req.itemsJson, reason: req.reason, payout_currency: req.payoutCurrency },
         actor,
         idempotencyKey,
-        this.hashReturnPayload(sale.id, req.itemsJson, req.reason),
+        this.hashReturnPayload(sale.id, req.itemsJson, req.reason, req.payoutCurrency),
       );
 
       req.status = 'COMPLETED';
@@ -875,6 +992,13 @@ export class SalesService {
       status: r.status,
       items: r.itemsJson,
       authorized_amount: Number(new Decimal(r.authorizedAmount).toFixed(2)),
+      payout_currency: r.payoutCurrency || 'USD',
+      authorized_payout_amount: Number(
+        new Decimal(r.authorizedPayoutAmount ?? r.authorizedAmount).toFixed(
+          (r.payoutCurrency || 'USD') === 'KHR' ? 0 : 2,
+        ),
+      ),
+      refund_rounding_adjustment: Number(new Decimal(r.refundRoundingAdjustment || 0).toFixed(4)),
       reason: r.reason,
       sale_return_id: r.saleReturnId,
       created_at: r.createdAt.toISOString(),
@@ -900,7 +1024,7 @@ export class SalesService {
     if (idempotencyKey.length > 128) {
       throw new BadRequestException('Refund operation key cannot exceed 128 characters');
     }
-    const payloadHash = this.hashReturnPayload(saleId, dto.items, dto.reason);
+    const payloadHash = this.hashReturnPayload(saleId, dto.items, dto.reason, dto.payout_currency);
 
     return this.dataSource.transaction(async (manager) => {
       await manager.query(
@@ -929,7 +1053,7 @@ export class SalesService {
   private async executeReturnInTx(
     manager: EntityManager,
     sale: Sale,
-    dto: { items: Array<{ sale_line_id: number; quantity: number }>; reason?: string },
+    dto: { items: Array<{ sale_line_id: number; quantity: number }>; reason?: string; payout_currency?: 'USD' | 'KHR' },
     actor: User,
     idempotencyKey: string,
     payloadHash: string,
@@ -943,14 +1067,30 @@ export class SalesService {
           'Refund operation key has already been used with a different payload',
         );
       }
+      const retCurrency = existingReturn.payoutCurrency || 'USD';
       return {
         sale: this.mapSale(sale, actor),
         return_id: existingReturn.id,
         total_refund: Number(new Decimal(existingReturn.totalRefund).toFixed(2)),
+        payout_currency: retCurrency,
+        payout_amount: Number(
+          new Decimal(existingReturn.payoutAmount ?? existingReturn.totalRefund).toFixed(
+            retCurrency === 'KHR' ? 0 : 2,
+          ),
+        ),
+        refund_rounding_adjustment: Number(new Decimal(existingReturn.refundRoundingAdjustment || 0).toFixed(4)),
       };
     }
 
     const { totalRefund, returnLines } = this.computeReturnTotals(sale, dto.items);
+    const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+    const payout = this.computeReturnPayout(
+      sale,
+      totalRefund,
+      dto.payout_currency,
+      alreadyRefundedKhr,
+      this.willAllLinesBeReturned(sale, returnLines),
+    );
 
       const restockIds = [...new Set(returnLines
         .filter(({ saleLine }) => !saleLine.isService)
@@ -970,6 +1110,9 @@ export class SalesService {
           saleId: sale.id,
           referenceNo: sale.referenceNo,
           totalRefund: totalRefund.toFixed(4),
+          payoutCurrency: payout.payoutCurrency,
+          payoutAmount: payout.payoutAmount.toFixed(4),
+          refundRoundingAdjustment: payout.refundRoundingAdjustment.toFixed(4),
           reason: dto.reason?.trim() || 'Customer return',
           actorId: actor.id,
           actorName: actor.name,
@@ -1050,6 +1193,11 @@ export class SalesService {
         sale: this.mapSale(sale, actor),
         return_id: saleReturn.id,
         total_refund: Number(totalRefund.toFixed(2)),
+        payout_currency: payout.payoutCurrency,
+        payout_amount: Number(
+          payout.payoutAmount.toFixed(payout.payoutCurrency === 'KHR' ? 0 : 2),
+        ),
+        refund_rounding_adjustment: Number(payout.refundRoundingAdjustment.toFixed(4)),
       };
   }
 

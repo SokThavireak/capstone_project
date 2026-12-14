@@ -114,90 +114,18 @@
                   >
                     {{ $t('actions.update_status') }}
                   </button>
-                  <button 
-                    v-if="canManageSales && sale.items.some(item => remainingQuantity(item) > 0)" @click="openReturnModal(sale)"
+                  <NuxtLink 
+                    v-if="canManageSales && sale.items.some(item => remainingQuantity(item) > 0)" :to="'/sales/detail?id=' + sale.id"
                     class="px-2.5 py-1 text-xs font-medium rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition inline-flex items-center gap-1 cursor-pointer" 
                     title="Return / Exchange"
                   >
                     {{ $t('actions.process_return') }}
-                  </button>
+                  </NuxtLink>
                 </div>
               </td>
             </tr>
           </tbody>
         </table>
-      </div>
-    </div>
-
-    <!-- Partial Return Modal -->
-    <div v-if="showReturnModal && returnSale" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div class="bg-white dark:bg-stone-900 rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden p-6 border border-stone-200 dark:border-stone-800 animate-fade-in">
-        <div class="flex justify-between items-center border-b border-stone-200 dark:border-stone-800 pb-3 mb-4">
-          <div>
-            <h3 class="text-lg font-bold text-stone-900 dark:text-stone-100">{{ $t('actions.process_return') }}</h3>
-            <p class="text-xs text-stone-500 font-mono">Invoice: {{ returnSale.reference_no }}</p>
-          </div>
-          <button @click="showReturnModal = false" :disabled="submittingReturn" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
-        </div>
-
-        <p class="text-xs text-stone-500 mb-4">
-          Select the items and quantities to return. Returned fabric will be <strong>restocked to inventory</strong> automatically.
-        </p>
-
-        <div class="space-y-3 max-h-64 overflow-y-auto pr-1 mb-4">
-          <div 
-            v-for="item in returnItemsState" 
-            :key="item.id" 
-            class="p-3 rounded-2xl border border-stone-200 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/50 flex items-center justify-between gap-4"
-          >
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-semibold truncate text-stone-900 dark:text-stone-100">{{ item.name }}</p>
-              <p class="text-xs text-stone-500 font-mono tabular-nums">
-                ${{ item.price.toFixed(2) }}/{{ item.unit }} • Bought: {{ item.quantity }} {{ item.unit }}
-                <span v-if="item.previously_returned > 0" class="text-rose-500 font-semibold ml-1">
-                  (Returned: {{ item.previously_returned }})
-                </span>
-              </p>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <label class="text-xs font-medium text-stone-500">Return Qty:</label>
-              <input 
-                v-model.number="item.returnQty" 
-                type="number" 
-                step="any" 
-                min="0" 
-                :max="item.maxReturnable" 
-                class="w-20 p-1.5 border border-stone-300 dark:border-stone-700 rounded-xl text-center font-medium text-sm bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-[#C5A059]/40"
-              />
-              <span class="text-xs text-stone-500 font-mono">{{ item.unit }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-5 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
-          <div>
-            <span class="text-xs uppercase font-medium text-stone-500">Refund Amount Due:</span>
-            <p class="text-xl font-bold font-mono tabular-nums text-[#8B263E] dark:text-[#E6C98A]">${{ refund.usd.toFixed(2) }}</p>
-          </div>
-          <div class="text-right text-xs text-stone-500">
-            <span>In KHR (approx):</span>
-            <p class="font-bold text-sm font-mono tabular-nums text-[#C5A059]">៛{{ refund.khr.toLocaleString() }}</p>
-          </div>
-        </div>
-
-        <div class="flex gap-3 justify-end">
-          <button @click="showReturnModal = false" :disabled="submittingReturn" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
-            {{ $t('actions.cancel') }}
-          </button>
-          <button 
-            @click="submitReturn" 
-            :disabled="submittingReturn || !canReturn"
-            class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
-          >
-            Confirm Return & Restock
-          </button>
-        </div>
       </div>
     </div>
 
@@ -228,10 +156,10 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { refundPreview, remainingQuantity, returnLines } from '~/utils/saleWorkflow'
+import { remainingQuantity } from '~/utils/saleWorkflow'
 import { usePosState } from '~/composables/usePosState'
 
-const { sales, updateFulfillment, processSaleReturn, refreshCatalog, currentUser } = usePosState()
+const { sales, updateFulfillment, currentUser } = usePosState()
 const { showAlert } = useUiAlert()
 const { searchQuery } = useGlobalSearch()
 const canManageSales = computed(() => ['ADMIN', 'CASHIER'].includes(currentUser.value?.role))
@@ -277,55 +205,6 @@ const saveUpdateStatus = async () => {
     await showAlert(error?.message || 'Try again.', 'Could Not Update Pickup', 'error')
   } finally {
     updatingStatus.value = false
-  }
-}
-
-// Partial Return Modal
-const showReturnModal = ref(false)
-const returnSale = ref(null)
-const returnItemsState = ref([])
-const submittingReturn = ref(false)
-
-const openReturnModal = (sale) => {
-  returnSale.value = sale
-  returnItemsState.value = sale.items.map(item => {
-    return {
-      ...item,
-      previously_returned: item.returned_quantity || 0,
-      maxReturnable: remainingQuantity(item),
-      returnQty: 0
-    }
-  })
-  showReturnModal.value = true
-}
-
-const refund = computed(() => {
-  const invoice = returnSale.value
-  return refundPreview(returnItemsState.value, invoice?.exchange_rate ?? 0, invoice ? {
-    paid: invoice.amount_paid ?? invoice.total,
-    refunded: invoice.returned_total ?? 0
-  } : undefined)
-})
-const canReturn = computed(() => {
-  const lines = returnLines(returnItemsState.value)
-  return lines.length > 0 && returnItemsState.value.every(item => Number(item.returnQty) <= item.maxReturnable)
-})
-
-const submitReturn = async () => {
-  const invoice = returnSale.value
-  if (!invoice || submittingReturn.value || !canReturn.value) return
-
-  submittingReturn.value = true
-  try {
-    const result = await processSaleReturn(invoice.id, returnLines(returnItemsState.value))
-    returnSale.value = null
-    showReturnModal.value = false
-    void refreshCatalog().catch(() => {})
-    await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
-  } catch (error) {
-    await showAlert(error?.message || 'Try again.', 'Return Failed', 'error')
-  } finally {
-    submittingReturn.value = false
   }
 }
 </script>

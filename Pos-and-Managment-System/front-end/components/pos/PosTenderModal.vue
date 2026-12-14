@@ -126,7 +126,7 @@
                   <span class="absolute left-3 top-2.5 text-stone-400 font-bold text-xs">៛</span>
                   <input 
                     type="number"
-                    step="1"
+                    step="100"
                     min="0"
                     v-model.number="cashReceivedKHR"
                     placeholder="0"
@@ -367,7 +367,7 @@
 import { ref, computed, watch } from 'vue'
 import Decimal from 'decimal.js'
 import { useStoreBranding } from '~/composables/useStoreBranding'
-import { checkoutLineAmounts } from '~/utils/saleWorkflow'
+import { checkoutLineAmounts, canSubmitCashTender } from '~/utils/saleWorkflow'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -401,18 +401,26 @@ const cashReceivedUSD = ref<number | null>(null)
 const cashReceivedKHR = ref<number | null>(null)
 const changeCurrency = ref<'USD' | 'KHR'>('USD')
 const khqrConfirmed = ref(false)
+const parseTenderNumber = (value: number | string | null | undefined) => {
+  if (value === null || value === undefined || value === '') return 0
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : Number.NaN
+}
 const totalTenderedKHR = computed(() => {
-  const usdVal = typeof cashReceivedUSD.value === 'number' && Number.isFinite(cashReceivedUSD.value) ? cashReceivedUSD.value : 0
-  const khrVal = typeof cashReceivedKHR.value === 'number' && Number.isFinite(cashReceivedKHR.value) ? cashReceivedKHR.value : 0
+  const usdVal = parseTenderNumber(cashReceivedUSD.value)
+  const khrVal = parseTenderNumber(cashReceivedKHR.value)
+  if (!Number.isFinite(usdVal) || !Number.isFinite(khrVal)) return new Decimal(0)
   return new Decimal(usdVal).times(props.exchangeRate).plus(khrVal)
 })
 const canSubmit = computed(() => {
   if (paymentMethod.value !== 'cash') return khqrConfirmed.value
-  const usdVal = cashReceivedUSD.value ?? 0
-  const khrVal = cashReceivedKHR.value ?? 0
-  if (!Number.isFinite(usdVal) || !Number.isFinite(khrVal) || usdVal < 0 || khrVal < 0) return false
-  if (props.cartTotal > 0 && usdVal === 0 && khrVal === 0) return false
-  return totalTenderedKHR.value.gte(props.cartTotalKHR)
+  return canSubmitCashTender({
+    cartTotal: props.cartTotal,
+    cartTotalKHR: props.cartTotalKHR,
+    exchangeRate: props.exchangeRate,
+    cashReceivedUSD: cashReceivedUSD.value,
+    cashReceivedKHR: cashReceivedKHR.value
+  })
 })
 
 function submit(shouldPrint: boolean) {
@@ -474,6 +482,7 @@ const previewInvoiceData = computed(() => {
 
 const setExactCash = () => {
   cashReceivedUSD.value = props.cartTotal
+  cashReceivedKHR.value = null
 }
 
 const addCashUSD = (amount: number) => {
