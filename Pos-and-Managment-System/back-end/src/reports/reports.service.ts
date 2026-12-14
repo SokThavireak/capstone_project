@@ -53,6 +53,9 @@ export class ReportsService {
       .leftJoinAndSelect('s.items', 'items')
       .where("s.invoiceStatus = :activeStatus", { activeStatus: 'NEW' })
       .orderBy('s.createdAt', 'DESC');
+    const allCollectionsQuery = this.saleRepo
+      .createQueryBuilder('cs')
+      .orderBy('cs.createdAt', 'DESC');
     const returnedInvoicesQuery = this.saleRepo
       .createQueryBuilder('rs')
       .where("rs.invoiceStatus = :returnStatus", { returnStatus: 'RETURN' });
@@ -69,6 +72,7 @@ export class ReportsService {
 
     if (cashierId !== undefined) {
       salesQuery.andWhere('s.cashierId = :cashierId', { cashierId });
+      allCollectionsQuery.andWhere('cs.cashierId = :cashierId', { cashierId });
       returnedInvoicesQuery.andWhere('rs.cashierId = :cashierId', { cashierId });
       returnsQuery
         .innerJoin(Sale, 'origSale', 'origSale.id = r.saleId')
@@ -77,11 +81,13 @@ export class ReportsService {
 
     const range = businessDateRange(from, to);
     dateFilter(salesQuery, range);
+    dateFilter(allCollectionsQuery, range);
     dateFilter(returnedInvoicesQuery, range);
     dateFilter(returnsQuery, range);
 
-    const [sales, returnedInvoicesCount, { entities: refunds, raw: returnLines }] = await Promise.all([
+    const [sales, collectedSales, returnedInvoicesCount, { entities: refunds, raw: returnLines }] = await Promise.all([
       salesQuery.getMany(),
+      allCollectionsQuery.getMany(),
       returnedInvoicesQuery.getCount(),
       returnsQuery.getRawAndEntities<{
         return_quantity: string | null;
@@ -101,30 +107,46 @@ export class ReportsService {
     let khrSettledTotal = new Decimal(0);
     let transferredPaymentsTotal = new Decimal(0);
     let additionalPaymentsTotal = new Decimal(0);
+    let originalSaleCollectionsUsd = new Decimal(0);
+    let exchangeTopupCollectionsUsd = new Decimal(0);
     const dailySales = new Map<string, Decimal>();
     const addDailyRevenue = (createdAt: Date, amount: Decimal) => {
       const day = businessDate.format(createdAt);
       dailySales.set(day, (dailySales.get(day) ?? new Decimal(0)).plus(amount));
     };
 
+    // Active sales accounting: NEW invoices only
     for (const s of sales) {
       grossRevenue = grossRevenue.plus(s.total);
       addDailyRevenue(s.createdAt, new Decimal(s.total));
       transferredPaymentsTotal = transferredPaymentsTotal.plus(s.transferredPaymentUsd || 0);
-      additionalPaymentsTotal = additionalPaymentsTotal.plus(s.additionalPaymentUsd ?? s.amountPaid);
-      invoiceRoundingAdjKhr = invoiceRoundingAdjKhr.plus(s.khrRoundingAdjustment || 0);
-      if (s.changeCurrency === 'KHR') {
-        settlementRoundingAdjKhr = settlementRoundingAdjKhr.plus(s.settlementRoundingAdjustment || 0);
-      } else {
-        settlementRoundingAdjUsd = settlementRoundingAdjUsd.plus(s.settlementRoundingAdjustment || 0);
-      }
-      if (s.settlementCurrency === 'KHR') {
-        khrSettledTotal = khrSettledTotal.plus(s.payableAmount ?? s.totalKHR);
-      } else {
-        usdSettledTotal = usdSettledTotal.plus(s.payableAmount ?? s.total);
-      }
       for (const l of s.items || []) {
         totalCost = totalCost.plus(new Decimal(l.cost).times(l.quantity));
+      }
+    }
+
+    // Actual payment reconciliation: ALL invoices (NEW + RETURN) by actual collection timestamp;
+    // count each actual payment (original cash or exchange top-up) once, never counting transferred value as new cash.
+    for (const cs of collectedSales) {
+      const actualCollected = new Decimal(cs.additionalPaymentUsd ?? cs.amountPaid);
+      additionalPaymentsTotal = additionalPaymentsTotal.plus(actualCollected);
+      if (cs.replacesSaleId) {
+        exchangeTopupCollectionsUsd = exchangeTopupCollectionsUsd.plus(actualCollected);
+      } else {
+        originalSaleCollectionsUsd = originalSaleCollectionsUsd.plus(actualCollected);
+      }
+      invoiceRoundingAdjKhr = invoiceRoundingAdjKhr.plus(cs.khrRoundingAdjustment || 0);
+      if (cs.changeCurrency === 'KHR') {
+        settlementRoundingAdjKhr = settlementRoundingAdjKhr.plus(cs.settlementRoundingAdjustment || 0);
+      } else {
+        settlementRoundingAdjUsd = settlementRoundingAdjUsd.plus(cs.settlementRoundingAdjustment || 0);
+      }
+      if (actualCollected.gt(0)) {
+        if (cs.settlementCurrency === 'KHR') {
+          khrSettledTotal = khrSettledTotal.plus(cs.payableAmount ?? cs.totalKHR);
+        } else {
+          usdSettledTotal = usdSettledTotal.plus(cs.payableAmount ?? actualCollected);
+        }
       }
     }
     for (const refund of refunds) {
@@ -166,6 +188,9 @@ export class ReportsService {
       returned_invoices_count: returnedInvoicesCount,
       transferred_payments_total: Number(transferredPaymentsTotal.toFixed(2)),
       additional_payments_total: Number(additionalPaymentsTotal.toFixed(2)),
+      actual_collections_usd: Number(additionalPaymentsTotal.toFixed(2)),
+      original_sale_collections_usd: Number(originalSaleCollectionsUsd.toFixed(2)),
+      exchange_topup_collections_usd: Number(exchangeTopupCollectionsUsd.toFixed(2)),
       khr_invoice_rounding_adjustment: Number(invoiceRoundingAdjKhr.toFixed(2)),
       settlement_rounding_adjustment: Number(settlementRoundingAdjKhr.toFixed(4)),
       settlement_rounding_adjustment_usd: Number(settlementRoundingAdjUsd.toFixed(4)),

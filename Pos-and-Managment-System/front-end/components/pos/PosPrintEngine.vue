@@ -48,6 +48,24 @@
           <span>TOTAL KHR:</span>
           <span class="tabular-nums">៛{{ formatKHR(completedInvoice?.totalKHR ?? cartTotalKHR) }}</span>
         </div>
+        <template v-if="completedInvoice?.replaces_sale_id || Number(completedInvoice?.transferred_payment_usd || 0) > 0">
+          <div class="flex justify-between text-[11px] text-stone-700 mt-1">
+            <span>Transferred Value:</span>
+            <span class="tabular-nums">${{ Number(completedInvoice?.transferred_payment_usd || 0).toFixed(2) }}</span>
+          </div>
+          <div class="flex justify-between text-[11px] text-stone-700">
+            <span>Additional Payment:</span>
+            <span class="tabular-nums">${{ Number(completedInvoice?.additional_payment_usd || 0).toFixed(2) }}</span>
+          </div>
+          <div class="flex justify-between text-[11px] font-bold text-stone-900">
+            <span>Total Settled (PAID):</span>
+            <span class="tabular-nums">${{ Number(completedInvoice?.amount_paid ?? completedInvoice?.total ?? cartTotal).toFixed(2) }}</span>
+          </div>
+          <div class="flex justify-between text-[11px] text-stone-700">
+            <span>Balance Due:</span>
+            <span class="tabular-nums">$0.00</span>
+          </div>
+        </template>
         <div class="text-[11px] text-stone-600 mt-1">
           Payment: {{ completedInvoice?.paymentMethod || (paymentMethod === 'cash' ? 'Cash' : 'Scan') }}
         </div>

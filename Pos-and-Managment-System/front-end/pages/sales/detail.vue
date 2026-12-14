@@ -192,9 +192,17 @@
                 <span>Transferred Original Payment</span>
                 <span>${{ Number(sale.transferred_payment_usd || 0).toFixed(2) }}</span>
               </div>
-              <div class="flex justify-between text-emerald-700 dark:text-emerald-400 font-bold">
+              <div class="flex justify-between text-stone-700 dark:text-stone-300">
                 <span>Additional Payment Collected</span>
                 <span>${{ Number(sale.additional_payment_usd || 0).toFixed(2) }}</span>
+              </div>
+              <div class="flex justify-between text-emerald-700 dark:text-emerald-400 font-bold">
+                <span>Total Settled (PAID)</span>
+                <span>${{ Number(sale.amount_paid ?? sale.total ?? 0).toFixed(2) }}</span>
+              </div>
+              <div class="flex justify-between text-stone-500">
+                <span>Balance Due</span>
+                <span>$0.00</span>
               </div>
             </div>
           </div>
@@ -363,7 +371,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import Decimal from 'decimal.js'
-import { canSubmitCashTender, checkoutTotals, formatRefundCompletionMessage, refundPreview, remainingQuantity, returnLines, roundUSD } from '~/utils/saleWorkflow'
+import { canSubmitCashTender, checkoutTotals, roundUSD } from '~/utils/saleWorkflow'
 import { useRoute, useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 import { useStoreBranding } from '~/composables/useStoreBranding'

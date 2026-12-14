@@ -69,6 +69,29 @@ jobs:
         env:
           DATABASE_PASSWORD: pidan_ci_image_build_only
         run: docker compose build
+      - name: Inspect runtime Docker images and security headers
+        working-directory: Pos-and-Managment-System
+        run: |
+          docker image inspect node:24-alpine --format 'BASE_IMAGE={{.RepoTags}} DIGEST={{index .RepoDigests 0}}'
+          docker run --rm --entrypoint node pos-and-managment-system-frontend -e "
+            const fs=require('fs'), cp=require('child_process');
+            console.log('FE_NODE=' + process.version);
+            console.log('FE_NPM=' + cp.execSync('npm -v').toString().trim());
+            const npmTar='/usr/local/lib/node_modules/npm/node_modules/tar/package.json';
+            console.log('FE_NPM_TAR=' + (fs.existsSync(npmTar) ? JSON.parse(fs.readFileSync(npmTar,'utf8')).version : 'absent'));
+            for (const p of ['@intlify/core','@intlify/core-base','@intlify/message-compiler','@intlify/shared','@intlify/vue-i18n-extensions','vue-i18n','tar']) {
+              const f='/app/.output/server/node_modules/' + p + '/package.json';
+              console.log('FE_OUT_' + p + '=' + (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f,'utf8')).version : 'absent'));
+            }
+          "
+          docker run --rm --entrypoint node pos-and-managment-system-backend -e "
+            const fs=require('fs'), cp=require('child_process');
+            console.log('BE_NODE=' + process.version);
+            console.log('BE_NPM=' + cp.execSync('npm -v').toString().trim());
+            const npmTar='/usr/local/lib/node_modules/npm/node_modules/tar/package.json';
+            console.log('BE_NPM_TAR=' + (fs.existsSync(npmTar) ? JSON.parse(fs.readFileSync(npmTar,'utf8')).version : 'absent'));
+            console.log('BE_TYPEORM=' + JSON.parse(fs.readFileSync('/app/node_modules/typeorm/package.json','utf8')).version);
+          "
       - name: Verify cashier and owner flows in Chromium
         working-directory: Pos-and-Managment-System
         env:

@@ -40,6 +40,9 @@ try {
   let step = 'wrong password';
   try {
     await page.addInitScript(() => { window.print = () => { window.posPrintAttempt = true } });
+    const loginRes = await page.goto(app + '/auth/login');
+    assert.ok(loginRes.headers()['content-security-policy'], 'Expected Content-Security-Policy header on /auth/login');
+    assert.equal(loginRes.headers()['x-content-type-options'], 'nosniff');
     await browserLogin(page,'browser_cashier','wrong-password');
     await page.getByText('Sign In Failed',{exact:true}).waitFor();
     await page.goto(app + '/dashboard');
@@ -117,11 +120,22 @@ try {
     await page.getByPlaceholder('Additional USD').fill('22.5');
     await page.getByRole('button',{name:'Confirm Exchange'}).click();
     await page.getByText('Exchange Completed',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'OK'}).click();
+    // Verify replacement A5 invoice shows $67.50 transferred, $22.50 top-up, $90.00 settled, $0.00 balance due
+    await page.getByText('Total Settled (PAID):',{exact:true}).waitFor();
+    const detailText = await page.locator('body').innerText();
+    assert.ok(detailText.includes('$67.50'));
+    assert.ok(detailText.includes('$22.50'));
+    assert.ok(detailText.includes('$90.00'));
+    assert.ok(detailText.includes('$0.00'));
     assert.equal(await balance(),8);
     const dashboard = await (await call('/reports/dashboard','GET',undefined,cookie)).json();
     assert.equal(dashboard.net_revenue,90);
     assert.equal(dashboard.returned_invoices_count,1);
-    console.log('BROWSER Second session opened original receipt; unknown invoice blocked printing. Cashier exchanged $67.50 -> $90.00 (+$22.50, $0 refund); stock 8 m and active net sales $90.');
+    assert.equal(dashboard.actual_collections_usd,90);
+    assert.equal(dashboard.original_sale_collections_usd,67.5);
+    assert.equal(dashboard.exchange_topup_collections_usd,22.5);
+    console.log('BROWSER Second session opened original receipt; unknown invoice blocked printing. Cashier exchanged $67.50 -> $90.00 (+$22.50, $0 refund, $0.00 due); stock 8 m, active net sales $90, actual collections $90.');
   } catch (error) {
     console.error('Browser stage '+step+' at '+page.url());
     throw error;

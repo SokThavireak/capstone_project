@@ -79,6 +79,24 @@
             <span>TOTAL (KHR):</span>
             <span class="tabular-nums">៛{{ formatKHR(invoice?.totalKHR || ((invoice?.total || invoice?.grand_total || 0) * 4100)) }}</span>
           </div>
+          <template v-if="invoice?.replaces_sale_id || Number(invoice?.transferred_payment_usd || 0) > 0">
+            <div class="flex justify-between text-[11px] text-stone-500 pt-1">
+              <span>Transferred Original Value:</span>
+              <span class="tabular-nums">${{ Number(invoice?.transferred_payment_usd || 0).toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between text-[11px] text-stone-500">
+              <span>Additional Payment:</span>
+              <span class="tabular-nums">${{ Number(invoice?.additional_payment_usd || 0).toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+              <span>Total Settled (PAID):</span>
+              <span class="tabular-nums">${{ Number(invoice?.amount_paid ?? invoice?.total ?? 0).toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between text-[11px] text-stone-500">
+              <span>Balance Due:</span>
+              <span class="tabular-nums">$0.00</span>
+            </div>
+          </template>
           <div class="flex justify-between text-[11px] text-stone-500 pt-1">
             <span>Payment Mode:</span>
             <span>{{ invoice?.paymentMethod || invoice?.payment_method || 'ABA / KHQR' }}</span>

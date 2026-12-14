@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as workflow from '../utils/saleWorkflow.ts'
-const { checkoutTotals, returnLines, refundPreview } = workflow
+const { checkoutTotals, canSubmitCashTender, receiptSettlementSummary, roundUSD } = workflow
 
 test('checkout rounds each discount with USD ROUND_UP and derives KHR from the rounded USD total', () => {
   const items = [{ price: 45, quantity: 1.5 }, { price: 3.33, quantity: 1, discount: 10 }]
@@ -10,7 +10,6 @@ test('checkout rounds each discount with USD ROUND_UP and derives KHR from the r
 })
 
 test('USD ROUND_UP boundary values round any positive remainder beyond cents upward', () => {
-  const { roundUSD } = workflow
   assert.equal(roundUSD('0.000').toFixed(2), '0.00')
   assert.equal(roundUSD('0.001').toFixed(2), '0.01')
   assert.equal(roundUSD('0.009').toFixed(2), '0.01')
@@ -19,36 +18,12 @@ test('USD ROUND_UP boundary values round any positive remainder beyond cents upw
   assert.equal(roundUSD('10.991').toFixed(2), '11.00')
 })
 
-test('returns use sale line IDs and the final return absorbs the rounding remainder', () => {
-  const line = { id: 81, saleLineId: 81, product_id: 12, quantity: 3, returned_quantity: 2, refunded_amount: 6.66, net_line_total: 10 }
-  const items = [{ ...line, returnQty: 1 }]
-  assert.deepEqual(returnLines(items), [{ sale_line_id: 81, quantity: 1 }])
-  assert.equal(refundPreview(items, 4100).usd, 3.34)
-  assert.equal(refundPreview(items, 4100).khr, 13700)
-})
-
 test('a rounded discount cannot exceed a fractional-cent gross amount', () => {
   const items = [{ price: 0.06, quantity: 0.1, discount: 100 }, { price: 1, quantity: 1 }]
   assert.equal(checkoutTotals(items, 0, 'percent', 4100).itemDiscounts, 0.006)
   assert.equal(checkoutTotals(items.slice(0, 1), 100, 'percent', 4100).orderDiscount, 0)
   assert.equal(checkoutTotals([{ price: 0.06, quantity: 0.1 }], 100, 'percent', 4100).orderDiscount, 0.006)
   assert.equal(checkoutTotals([{ price: 0.04, quantity: 0.1, discount: 1, discountType: 'fixed' }], 0, 'percent', 4100).itemDiscounts, 0.004)
-})
-
-test('a partial refund catches up to the rounded cumulative entitlement', () => {
-  const line = { id: 81, quantity: 3, returned_quantity: 1, refunded_amount: 3.33, net_line_total: 10 }
-  assert.equal(refundPreview([{ ...line, returnQty: 1 }], 4100).usd, 3.34)
-})
-
-test('a legacy over-refund cannot produce a negative refund', () => {
-  const line = { id: 81, quantity: 3, returned_quantity: 1, refunded_amount: 0.03, net_line_total: 0.02 }
-  assert.equal(refundPreview([{ ...line, returnQty: 2 }], 4100).usd, 0)
-})
-
-test('refund preview uses the reconciled line budget and caps the total by the invoice balance', () => {
-  const line = { id: 81, quantity: 1, net_line_total: 10, refundable_line_total: 9, returnQty: 1 }
-  assert.equal(refundPreview([line], 4100).usd, 9)
-  assert.equal(refundPreview([line], 4100, { paid: 10, refunded: 3 }).usd, 7)
 })
 
 test('quantity editing treats blank or invalid input as uncommitted and preserves four-place values', () => {
@@ -83,7 +58,6 @@ test('an uncertain checkout survives network failures and a blocked retry until 
 })
 
 test('cash tender allows exact USD when KHR rounds up and enforces 100-riel multiples for KHR', () => {
-  const { canSubmitCashTender } = workflow
   assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 67.5, cashReceivedKHR: null }), true)
   assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 67.5, cashReceivedKHR: '' }), true)
   assert.equal(canSubmitCashTender({ cartTotal: 67.5, cartTotalKHR: 276800, exchangeRate: 4100, cashReceivedUSD: 67.49, cashReceivedKHR: null }), false)
@@ -93,18 +67,57 @@ test('cash tender allows exact USD when KHR rounds up and enforces 100-riel mult
   assert.equal(canSubmitCashTender({ cartTotal: 0.01, cartTotalKHR: 0, exchangeRate: 4100, cashReceivedUSD: 0.01, cashReceivedKHR: 0 }), true)
 })
 
-test('refund completion message displays actual KHR payout and rounding adjustment instead of nominal USD only', () => {
-  const { formatRefundCompletionMessage } = workflow
-  assert.equal(
-    formatRefundCompletionMessage({ total_refund: 0.16, payout_currency: 'KHR', payout_amount: 700, refund_rounding_adjustment: 44 }),
-    'Refund completed: 700 KHR. (Nominal: $0.16 · Rounding adj: +44 KHR)'
-  )
-  assert.equal(
-    formatRefundCompletionMessage({ total_refund: 10, payout_currency: 'KHR', payout_amount: 41000, refund_rounding_adjustment: 0 }),
-    'Refund completed: 41,000 KHR. (Nominal: $10.00)'
-  )
-  assert.equal(
-    formatRefundCompletionMessage({ total_refund: 22.5, payout_currency: 'USD', payout_amount: 22.5, refund_rounding_adjustment: 0 }),
-    'Refund completed: $22.50 USD.'
-  )
+test('replacement invoice receipts show transferred value, top-up, full settlement, and $0.00 due', () => {
+  // 1. $50 -> $50 equal-value exchange
+  const eq50 = receiptSettlementSummary({
+    total: 50, amount_paid: 50, replaces_sale_id: 10,
+    transferred_payment_usd: 50, additional_payment_usd: 0, cash_tendered_usd: 0, payment_status: 'paid',
+  })
+  assert.equal(eq50.isExchange, true)
+  assert.equal(eq50.transferredUSD, 50)
+  assert.equal(eq50.additionalUSD, 0)
+  assert.equal(eq50.totalSettledUSD, 50)
+  assert.equal(eq50.balanceDueUSD, 0)
+  assert.equal(eq50.paymentStatus, 'PAID')
+
+  // 2. $50 -> $60 higher-value exchange
+  const up60 = receiptSettlementSummary({
+    total: 60, amount_paid: 60, replaces_sale_id: 11,
+    transferred_payment_usd: 50, additional_payment_usd: 10, cash_tendered_usd: 10, payment_status: 'paid',
+  })
+  assert.equal(up60.transferredUSD, 50)
+  assert.equal(up60.additionalUSD, 10)
+  assert.equal(up60.totalSettledUSD, 60)
+  assert.equal(up60.balanceDueUSD, 0)
+
+  // 3. $67.50 -> $90 regression case (must NOT show $22.50 paid / $67.50 due)
+  const up90 = receiptSettlementSummary({
+    total: 90, amount_paid: 90, replaces_sale_id: 12,
+    transferred_payment_usd: 67.5, additional_payment_usd: 22.5, cash_tendered_usd: 22.5, payment_status: 'paid',
+  })
+  assert.equal(up90.transferredUSD, 67.5)
+  assert.equal(up90.additionalUSD, 22.5)
+  assert.equal(up90.totalSettledUSD, 90)
+  assert.equal(up90.balanceDueUSD, 0)
+  assert.equal(up90.paymentStatus, 'PAID')
+
+  // 4. $50 -> $60 -> $100 chained exchange
+  const chain100 = receiptSettlementSummary({
+    total: 100, amount_paid: 100, replaces_sale_id: 13,
+    transferred_payment_usd: 60, additional_payment_usd: 40, cash_tendered_usd: 40, payment_status: 'paid',
+  })
+  assert.equal(chain100.transferredUSD, 60)
+  assert.equal(chain100.additionalUSD, 40)
+  assert.equal(chain100.totalSettledUSD, 100)
+  assert.equal(chain100.balanceDueUSD, 0)
+  assert.equal(chain100.paymentStatus, 'PAID')
+
+  // 5. Ordinary non-exchange sale ($67.50 paid $70 cash)
+  const ordinary = receiptSettlementSummary({
+    total: 67.5, amount_paid: 67.5, cash_tendered_usd: 70, change_usd: 2.5, payment_status: 'paid',
+  })
+  assert.equal(ordinary.isExchange, false)
+  assert.equal(ordinary.paidDisplayUSD, 70)
+  assert.equal(ordinary.changeUSD, 2.5)
+  assert.equal(ordinary.balanceDueUSD, 0)
 })

@@ -128,17 +128,58 @@ export function canSubmitCashTender(params: {
   return new Decimal(usdVal).times(params.exchangeRate).plus(khrVal).gte(params.cartTotalKHR)
 }
 
-export function formatRefundCompletionMessage(result: {
-  total_refund: number
-  payout_currency?: 'USD' | 'KHR'
-  payout_amount?: number
-  refund_rounding_adjustment?: number
+export function receiptSettlementSummary(invoice: {
+  total?: number
+  grand_total?: number
+  amount_paid?: number
+  paidAmount?: number
+  cash_tendered_usd?: number
+  cash_tendered_khr?: number
+  change_usd?: number
+  change_khr?: number
+  transferred_payment_usd?: number
+  additional_payment_usd?: number
+  replaces_sale_id?: number | null
+  payment_status?: string
 }) {
-  if (result.payout_currency === 'KHR') {
-    const payoutText = `${Number(result.payout_amount ?? 0).toLocaleString('en-US')} KHR`
-    const adj = Number(result.refund_rounding_adjustment ?? 0)
-    const adjPart = adj !== 0 ? ` · Rounding adj: ${adj > 0 ? '+' : ''}${adj} KHR` : ''
-    return `Refund completed: ${payoutText}. (Nominal: $${Number(result.total_refund).toFixed(2)}${adjPart})`
+  const totalUSD = new Decimal(invoice?.total ?? invoice?.grand_total ?? 0).toDecimalPlaces(2).toNumber()
+  const transferredUSD = new Decimal(invoice?.transferred_payment_usd ?? 0).toDecimalPlaces(2).toNumber()
+  const isExchange = Boolean(invoice?.replaces_sale_id) || transferredUSD > 0
+  const additionalUSD = isExchange
+    ? new Decimal(invoice?.additional_payment_usd ?? Decimal.max(0, new Decimal(totalUSD).minus(transferredUSD))).toDecimalPlaces(2).toNumber()
+    : new Decimal(invoice?.additional_payment_usd ?? invoice?.amount_paid ?? totalUSD).toDecimalPlaces(2).toNumber()
+
+  let totalSettledUSD = 0
+  if (isExchange) {
+    const computedSettled = new Decimal(transferredUSD).plus(additionalUSD)
+    totalSettledUSD = Decimal.min(totalUSD, invoice?.amount_paid !== undefined ? new Decimal(invoice.amount_paid) : computedSettled)
+      .toDecimalPlaces(2)
+      .toNumber()
+  } else if (invoice?.amount_paid !== undefined) {
+    totalSettledUSD = new Decimal(invoice.amount_paid).toDecimalPlaces(2).toNumber()
+  } else if (invoice?.paidAmount !== undefined) {
+    totalSettledUSD = new Decimal(invoice.paidAmount).toDecimalPlaces(2).toNumber()
+  } else if (String(invoice?.payment_status).toLowerCase() === 'paid') {
+    totalSettledUSD = totalUSD
   }
-  return `Refund completed: $${Number(result.payout_amount ?? result.total_refund).toFixed(2)} USD.`
+
+  const cashTenderedUSD = new Decimal(invoice?.cash_tendered_usd ?? 0).toDecimalPlaces(2).toNumber()
+  const paidDisplayUSD = !isExchange && cashTenderedUSD > totalSettledUSD ? cashTenderedUSD : totalSettledUSD
+  const changeUSD = invoice?.change_usd !== undefined
+    ? new Decimal(invoice.change_usd).toDecimalPlaces(2).toNumber()
+    : Math.max(0, new Decimal(paidDisplayUSD).minus(totalUSD).toDecimalPlaces(2).toNumber())
+  const balanceDueUSD = Decimal.max(0, new Decimal(totalUSD).minus(totalSettledUSD)).toDecimalPlaces(2).toNumber()
+  const paymentStatus = balanceDueUSD === 0 ? 'PAID' : String(invoice?.payment_status || 'UNPAID').toUpperCase()
+
+  return {
+    isExchange,
+    totalUSD,
+    transferredUSD,
+    additionalUSD,
+    totalSettledUSD,
+    paidDisplayUSD,
+    changeUSD,
+    balanceDueUSD,
+    paymentStatus,
+  }
 }

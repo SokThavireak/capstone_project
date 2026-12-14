@@ -654,6 +654,67 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.ok(cashierBExchangeDash.transferred_payments_total >= 100);
   assert.ok(cashierBExchangeDash.recent_sales.every(s => s.invoice_status === 'NEW'));
 
+  // Task 2: Chained ($50 -> $60 -> $100) & cross-day exchange payment reconciliation (reusing cashierCCookie)
+  const chainCookie = cashierCCookie;
+  const pEx100 = await read(request('/products', 'POST', { code: 'EX-100', name: 'Silk $100', price: 100, stock: 5, unit: 'm' }));
+
+  const chainSale1 = await read(request('/sales', 'POST', {
+    items: [{ product_id: pEx50.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 50,
+  }, { Cookie: chainCookie }));
+  const chainEx1 = await read(request(`/sales/${chainSale1.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx60.id, quantity: 1 }], reason: 'Chain step 1',
+    payment_method: 'cash', cash_tendered_usd: 10, expected_additional_usd: 10,
+  }, { 'Idempotency-Key': randomUUID(), Cookie: chainCookie }));
+  const chainEx2 = await read(request(`/sales/${chainEx1.replacement_sale.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx100.id, quantity: 1 }], reason: 'Chain step 2',
+    payment_method: 'cash', cash_tendered_usd: 40, expected_additional_usd: 40,
+  }, { 'Idempotency-Key': randomUUID(), Cookie: chainCookie }));
+  assert.equal(chainEx2.replacement_sale.total, 100);
+  assert.equal(chainEx2.replacement_sale.transferred_payment_usd, 60);
+  assert.equal(chainEx2.replacement_sale.additional_payment_usd, 40);
+  assert.equal(chainEx2.replacement_sale.amount_paid, 100);
+  assert.equal(chainEx2.cash_refund, 0);
+
+  // Move Day 1 original sale to 2025-05-01 and Day 2 exchanges to 2025-05-02 (Asia/Phnom_Penh)
+  const crossDayDb = new Client({ ...connection, database });
+  await crossDayDb.connect();
+  try {
+    await crossDayDb.query('UPDATE sales SET created_at = $1 WHERE id = $2', ['2025-05-01T05:00:00Z', chainSale1.id]);
+    await crossDayDb.query('UPDATE sales SET created_at = $1 WHERE id IN ($2, $3)', [
+      '2025-05-02T05:00:00Z', chainEx1.replacement_sale.id, chainEx2.replacement_sale.id,
+    ]);
+  } finally {
+    await crossDayDb.end();
+  }
+
+  // Full range (Day 1..Day 2): 1 NEW ($100), 2 RETURN, actual collections $100 ($50 orig + $50 top-ups)
+  const chainFull = await read(request('/reports/dashboard?from=2025-05-01&to=2025-05-02', 'GET', undefined, { Cookie: chainCookie }));
+  assertNoPrivateFinancialFields(chainFull, 'chainFullDashboard');
+  assert.equal(chainFull.sales_count, 1);
+  assert.equal(chainFull.returned_invoices_count, 2);
+  assert.equal(chainFull.revenue, 100);
+  assert.equal(chainFull.actual_collections_usd, 100);
+  assert.equal(chainFull.original_sale_collections_usd, 50);
+  assert.equal(chainFull.exchange_topup_collections_usd, 50);
+
+  // Day 1 only: 0 active NEW, 1 RETURN, actual collections $50 (original receipt stays on Day 1)
+  const chainDay1 = await read(request('/reports/dashboard?from=2025-05-01&to=2025-05-01', 'GET', undefined, { Cookie: chainCookie }));
+  assert.equal(chainDay1.sales_count, 0);
+  assert.equal(chainDay1.returned_invoices_count, 1);
+  assert.equal(chainDay1.revenue, 0);
+  assert.equal(chainDay1.actual_collections_usd, 50);
+  assert.equal(chainDay1.original_sale_collections_usd, 50);
+  assert.equal(chainDay1.exchange_topup_collections_usd, 0);
+
+  // Day 2 only: 1 active NEW ($100), 1 RETURN, actual collections $50 ($10 + $40 top-ups only)
+  const chainDay2 = await read(request('/reports/dashboard?from=2025-05-02&to=2025-05-02', 'GET', undefined, { Cookie: chainCookie }));
+  assert.equal(chainDay2.sales_count, 1);
+  assert.equal(chainDay2.returned_invoices_count, 1);
+  assert.equal(chainDay2.revenue, 100);
+  assert.equal(chainDay2.actual_collections_usd, 50);
+  assert.equal(chainDay2.original_sale_collections_usd, 0);
+  assert.equal(chainDay2.exchange_topup_collections_usd, 50);
+
   await read(request('/auth/logout', 'POST'));
   assert.equal((await request('/auth/me')).status, 401);
 });

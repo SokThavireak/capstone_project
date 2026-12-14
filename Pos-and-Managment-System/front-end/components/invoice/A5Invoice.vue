@@ -215,7 +215,21 @@
               <span class="font-mono font-bold text-stone-900 tabular-nums">៛{{ formattedTotalKHR }}</span>
             </div>
 
-            <div class="pt-1 border-t border-dashed border-stone-300 flex justify-between text-stone-600 text-[9.5px]">
+            <template v-if="settlement.isExchange">
+              <div class="pt-1 border-t border-dashed border-stone-300 flex justify-between text-stone-600 text-[9.5px]">
+                <span>Transferred Value:</span>
+                <span class="font-mono tabular-nums">${{ settlement.transferredUSD.toFixed(2) }}</span>
+              </div>
+              <div class="flex justify-between text-stone-600 text-[9.5px]">
+                <span>Additional Payment:</span>
+                <span class="font-mono tabular-nums">${{ settlement.additionalUSD.toFixed(2) }}</span>
+              </div>
+              <div class="flex justify-between text-emerald-700 font-bold text-[9.5px]">
+                <span>Total Settled ({{ settlement.paymentStatus }}):</span>
+                <span class="font-mono tabular-nums">${{ settlement.totalSettledUSD.toFixed(2) }}</span>
+              </div>
+            </template>
+            <div v-else class="pt-1 border-t border-dashed border-stone-300 flex justify-between text-stone-600 text-[9.5px]">
               <span>ប្រាក់បានបង់ / Paid:</span>
               <span class="font-mono tabular-nums">${{ paidUSD.toFixed(2) }}</span>
             </div>
@@ -225,7 +239,7 @@
               <span class="font-mono tabular-nums">${{ changeUSD.toFixed(2) }}</span>
             </div>
 
-            <div v-else class="flex justify-between text-stone-600 text-[9.5px]">
+            <div class="flex justify-between text-stone-600 text-[9.5px]">
               <span>នៅសល់ / Balance:</span>
               <span class="font-mono tabular-nums font-bold" :class="balanceUSD > 0 ? 'text-[#8B263E]' : 'text-stone-900'">
                 ${{ balanceUSD.toFixed(2) }}
@@ -255,6 +269,7 @@
 import Decimal from 'decimal.js'
 import { computed } from 'vue'
 import { storeConfig } from '~/config/store.config'
+import { receiptSettlementSummary } from '~/utils/saleWorkflow'
 
 const props = withDefaults(defineProps<{
   invoiceData?: any
@@ -393,25 +408,16 @@ const formattedTotalKHR = computed(() => {
   return new Intl.NumberFormat('km-KH').format(riel)
 })
 
-const paidUSD = computed(() => {
-  if (props.invoiceData?.cash_tendered_usd !== undefined && props.invoiceData?.cash_tendered_usd > 0) {
-    return Number(props.invoiceData.cash_tendered_usd)
-  }
-  if (props.invoiceData?.paidAmount !== undefined) return Number(props.invoiceData.paidAmount)
-  if (props.invoiceData?.amount_paid !== undefined) return Number(props.invoiceData.amount_paid)
-  if (String(props.invoiceData?.payment_status).toLowerCase() === 'paid') return totalUSD.value
-  return 0
-})
+const settlement = computed(() => receiptSettlementSummary({
+  ...props.invoiceData,
+  total: totalUSD.value,
+}))
 
-const changeUSD = computed(() => {
-  if (props.invoiceData?.change_usd !== undefined) return Number(props.invoiceData.change_usd)
-  return Math.max(0, paidUSD.value - totalUSD.value)
-})
+const paidUSD = computed(() => settlement.value.paidDisplayUSD)
 
-const balanceUSD = computed(() => {
-  if (paidUSD.value >= totalUSD.value) return 0
-  return Math.max(0, totalUSD.value - paidUSD.value)
-})
+const changeUSD = computed(() => settlement.value.changeUSD)
+
+const balanceUSD = computed(() => settlement.value.balanceDueUSD)
 </script>
 
 <style scoped>
