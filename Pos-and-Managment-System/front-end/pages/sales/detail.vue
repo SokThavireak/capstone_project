@@ -350,7 +350,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import Decimal from 'decimal.js'
-import { refundPreview, remainingQuantity, returnLines } from '~/utils/saleWorkflow'
+import { formatRefundCompletionMessage, refundPreview, remainingQuantity, returnLines } from '~/utils/saleWorkflow'
 import { useRoute } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 import { useStoreBranding } from '~/composables/useStoreBranding'
@@ -483,10 +483,11 @@ const submitReturn = async () => {
       loadedSale.value = result.sale
       showReturnModal.value = false
       void refreshCatalog().catch(() => {})
-      const payoutLabel = result.payout_currency === 'KHR'
-        ? `៛${Number(result.payout_amount ?? 0).toLocaleString()} ($${result.total_refund.toFixed(2)})`
-        : `$${result.total_refund.toFixed(2)}`
-      await showAlert(`Refund of ${payoutLabel} recorded.`, 'Return Processed', 'success')
+      if (result.payout_currency === 'KHR') {
+        await showAlert(formatRefundCompletionMessage(result), 'Refund Completed', 'success')
+      } else {
+        await showAlert(`Refund of $${result.total_refund.toFixed(2)} recorded.`, 'Return Processed', 'success')
+      }
     } else {
       const createdReq = await requestRefund(
         invoice.id,
@@ -560,7 +561,7 @@ const handleExecuteRefund = async (req) => {
     loadedSale.value = res.sale
     await reloadRefundRequests(sale.value.id)
     void refreshCatalog().catch(() => {})
-    await showAlert(`Refund of $${res.total_refund.toFixed(2)} executed.`, 'Refund Completed', 'success')
+    await showAlert(formatRefundCompletionMessage(res), 'Refund Completed', 'success')
   } catch (err) {
     if (err?.statusCode === 409) {
       if (import.meta.client) sessionStorage.removeItem(execStorageKey)

@@ -123,3 +123,18 @@ export function canSubmitCashTender(params: {
   if (params.cartTotal > 0 && params.cartTotalKHR === 0) return false
   return new Decimal(usdVal).times(params.exchangeRate).plus(khrVal).gte(params.cartTotalKHR)
 }
+
+export function formatRefundCompletionMessage(result: {
+  total_refund: number
+  payout_currency?: 'USD' | 'KHR'
+  payout_amount?: number
+  refund_rounding_adjustment?: number
+}) {
+  if (result.payout_currency === 'KHR') {
+    const payoutText = `${Number(result.payout_amount ?? 0).toLocaleString('en-US')} KHR`
+    const adj = Number(result.refund_rounding_adjustment ?? 0)
+    const adjPart = adj !== 0 ? ` · Rounding adj: ${adj > 0 ? '+' : ''}${adj} KHR` : ''
+    return `Refund completed: ${payoutText}. (Nominal: $${Number(result.total_refund).toFixed(2)}${adjPart})`
+  }
+  return `Refund completed: $${Number(result.payout_amount ?? result.total_refund).toFixed(2)} USD.`
+}

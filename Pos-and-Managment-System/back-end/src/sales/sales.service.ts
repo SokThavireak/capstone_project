@@ -597,28 +597,63 @@ export class SalesService {
     });
   }
 
-  private async getAlreadyRefundedKhr(manager: EntityManager, saleId: number) {
-    const existingKhrReturns = await manager.find(SaleReturn, {
-      where: { saleId, payoutCurrency: 'KHR' },
+  private async getAlreadyRefundedTotals(
+    manager: EntityManager,
+    saleId: number,
+    saleRate: Decimal,
+  ) {
+    const existingReturns = await manager.find(SaleReturn, {
+      where: { saleId },
     });
-    return existingKhrReturns.reduce(
-      (sum, ret) => sum.plus(new Decimal(ret.payoutAmount ?? 0)),
-      new Decimal(0),
+    let nominalUsd = new Decimal(0);
+    let paidUsd = new Decimal(0);
+    let paidKhr = new Decimal(0);
+    for (const ret of existingReturns) {
+      nominalUsd = nominalUsd.plus(new Decimal(ret.totalRefund));
+      const retCurrency = ret.payoutCurrency || 'USD';
+      const retPayout = new Decimal(ret.payoutAmount ?? ret.totalRefund);
+      if (retCurrency === 'KHR') {
+        paidKhr = paidKhr.plus(retPayout);
+      } else {
+        paidUsd = paidUsd.plus(retPayout);
+      }
+    }
+    const paidKhrEquivalent = paidUsd.times(saleRate).plus(paidKhr);
+    const paidUsdEquivalent = paidUsd.plus(
+      saleRate.gt(0) ? paidKhr.div(saleRate) : new Decimal(0),
     );
+    return {
+      nominalUsd,
+      paidUsd,
+      paidKhr,
+      paidKhrEquivalent,
+      paidUsdEquivalent,
+    };
   }
 
   private computeReturnPayout(
     sale: Sale,
     totalRefund: Decimal,
     requestedCurrency: 'USD' | 'KHR' | undefined,
-    alreadyRefundedKhr: Decimal,
+    refundedTotals: {
+      nominalUsd: Decimal;
+      paidUsd: Decimal;
+      paidKhr: Decimal;
+      paidKhrEquivalent: Decimal;
+      paidUsdEquivalent: Decimal;
+    },
     allReturned: boolean,
   ) {
     const payoutCurrency: 'USD' | 'KHR' =
       requestedCurrency || (sale.settlementCurrency === 'KHR' ? 'KHR' : 'USD');
+    const saleRate = new Decimal(sale.exchangeRate);
 
     if (payoutCurrency === 'USD') {
-      const payoutAmount = roundUSD(totalRefund);
+      const remainingUsdNominal = Decimal.max(
+        0,
+        new Decimal(sale.amountPaid).minus(refundedTotals.nominalUsd),
+      );
+      const payoutAmount = roundUSD(Decimal.min(totalRefund, remainingUsdNominal));
       return {
         payoutCurrency,
         payoutAmount,
@@ -626,16 +661,26 @@ export class SalesService {
       };
     }
 
-    const saleRate = new Decimal(sale.exchangeRate);
     const rawKhr = totalRefund.times(saleRate);
+    const originalEntitlementKhr =
+      sale.settlementCurrency === 'KHR'
+        ? new Decimal(sale.payableAmount ?? sale.totalKHR)
+        : new Decimal(sale.amountPaid).times(saleRate);
+    const remainingEntitlementKhr = Decimal.max(
+      0,
+      originalEntitlementKhr.minus(refundedTotals.paidKhrEquivalent),
+    );
+    const remainingRoundedKhr = roundKHR(remainingEntitlementKhr);
+
     let payoutAmount = roundKHR(rawKhr);
     if (sale.settlementCurrency === 'KHR') {
-      const originalPayableKhr = new Decimal(sale.payableAmount ?? sale.totalKHR);
-      const remainingKhr = Decimal.max(0, originalPayableKhr.minus(alreadyRefundedKhr));
       payoutAmount = allReturned
-        ? remainingKhr
-        : Decimal.min(payoutAmount, remainingKhr);
+        ? remainingRoundedKhr
+        : Decimal.min(payoutAmount, remainingRoundedKhr);
+    } else {
+      payoutAmount = Decimal.min(payoutAmount, remainingRoundedKhr);
     }
+
     const refundRoundingAdjustment = payoutAmount.minus(rawKhr);
     return {
       payoutCurrency,
@@ -701,12 +746,12 @@ export class SalesService {
       }
 
       const { totalRefund, returnLines } = this.computeReturnTotals(sale, dto.items);
-      const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+      const refundedTotals = await this.getAlreadyRefundedTotals(manager, sale.id, new Decimal(sale.exchangeRate));
       const payout = this.computeReturnPayout(
         sale,
         totalRefund,
         dto.payout_currency,
-        alreadyRefundedKhr,
+        refundedTotals,
         this.willAllLinesBeReturned(sale, returnLines),
       );
       const saved = await manager.save(
@@ -790,12 +835,12 @@ export class SalesService {
         .orderBy('sl.id', 'ASC')
         .getMany();
       const { totalRefund, returnLines } = this.computeReturnTotals(sale, req.itemsJson);
-      const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+      const refundedTotals = await this.getAlreadyRefundedTotals(manager, sale.id, new Decimal(sale.exchangeRate));
       const payout = this.computeReturnPayout(
         sale,
         totalRefund,
         req.payoutCurrency,
-        alreadyRefundedKhr,
+        refundedTotals,
         this.willAllLinesBeReturned(sale, returnLines),
       );
       req.authorizedAmount = totalRefund.toFixed(4);
@@ -921,18 +966,20 @@ export class SalesService {
       }
 
       const { totalRefund, returnLines } = this.computeReturnTotals(sale, req.itemsJson);
-      const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+      const refundedTotals = await this.getAlreadyRefundedTotals(manager, sale.id, new Decimal(sale.exchangeRate));
       const payout = this.computeReturnPayout(
         sale,
         totalRefund,
         req.payoutCurrency,
-        alreadyRefundedKhr,
+        refundedTotals,
         this.willAllLinesBeReturned(sale, returnLines),
       );
       const expectedPayout = new Decimal(req.authorizedPayoutAmount ?? req.authorizedAmount);
+      const expectedAdj = new Decimal(req.refundRoundingAdjustment || 0);
       if (
         !totalRefund.eq(new Decimal(req.authorizedAmount)) ||
         !payout.payoutAmount.eq(expectedPayout) ||
+        !payout.refundRoundingAdjustment.eq(expectedAdj) ||
         (req.payoutCurrency || 'USD') !== payout.payoutCurrency
       ) {
         req.status = 'STALE';
@@ -1083,12 +1130,12 @@ export class SalesService {
     }
 
     const { totalRefund, returnLines } = this.computeReturnTotals(sale, dto.items);
-    const alreadyRefundedKhr = await this.getAlreadyRefundedKhr(manager, sale.id);
+    const refundedTotals = await this.getAlreadyRefundedTotals(manager, sale.id, new Decimal(sale.exchangeRate));
     const payout = this.computeReturnPayout(
       sale,
       totalRefund,
       dto.payout_currency,
-      alreadyRefundedKhr,
+      refundedTotals,
       this.willAllLinesBeReturned(sale, returnLines),
     );
 
@@ -1244,6 +1291,9 @@ export class SalesService {
       settlement_currency: s.settlementCurrency || 'USD',
       payable_amount: s.payableAmount !== null && s.payableAmount !== undefined ? Number(s.payableAmount) : total,
       settlement_rounding_adjustment: Number(s.settlementRoundingAdjustment || 0),
+      settlement_rounding_adjustment_currency: s.changeCurrency || 'USD',
+      settlement_rounding_adjustment_usd: (s.changeCurrency || 'USD') === 'USD' ? Number(s.settlementRoundingAdjustment || 0) : 0,
+      settlement_rounding_adjustment_khr: s.changeCurrency === 'KHR' ? Number(s.settlementRoundingAdjustment || 0) : 0,
       amount_paid: Number(s.amountPaid),
       returned_total: returnedTotal,
       net_total: Number(new Decimal(total).minus(returnedTotal).toFixed(2)),

@@ -82,3 +82,19 @@ test('cash tender allows exact USD when KHR rounds up and enforces 100-riel mult
   assert.equal(canSubmitCashTender({ cartTotal: 0.01, cartTotalKHR: 0, exchangeRate: 4100, cashReceivedUSD: 0, cashReceivedKHR: 100 }), false)
   assert.equal(canSubmitCashTender({ cartTotal: 0.01, cartTotalKHR: 0, exchangeRate: 4100, cashReceivedUSD: 0.01, cashReceivedKHR: 0 }), true)
 })
+
+test('refund completion message displays actual KHR payout and rounding adjustment instead of nominal USD only', () => {
+  const { formatRefundCompletionMessage } = workflow
+  assert.equal(
+    formatRefundCompletionMessage({ total_refund: 0.16, payout_currency: 'KHR', payout_amount: 700, refund_rounding_adjustment: 44 }),
+    'Refund completed: 700 KHR. (Nominal: $0.16 · Rounding adj: +44 KHR)'
+  )
+  assert.equal(
+    formatRefundCompletionMessage({ total_refund: 10, payout_currency: 'KHR', payout_amount: 41000, refund_rounding_adjustment: 0 }),
+    'Refund completed: 41,000 KHR. (Nominal: $10.00)'
+  )
+  assert.equal(
+    formatRefundCompletionMessage({ total_refund: 22.5, payout_currency: 'USD', payout_amount: 22.5, refund_rounding_adjustment: 0 }),
+    'Refund completed: $22.50 USD.'
+  )
+})

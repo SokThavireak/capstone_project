@@ -458,16 +458,134 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal(khr016Exec.refund_rounding_adjustment, 44);
   assert.equal((await read(request('/sales', 'POST', { items: [{ product_id: pCent.id, quantity: 99 }], payment_method: 'cash', cash_tendered_khr: 4100 }))).totalKHR, 4100);
 
-  // Reports & CSV export must expose stored settlement and rounding adjustments
+  // Reports & CSV export must expose currency-safe settlement and rounding adjustments
+  // Sale with USD change from KHR tender -> USD settlement rounding adjustment must stay in USD column, not KHR
+  const usdAdjSale = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 1 }],
+    payment_method: 'cash',
+    cash_tendered_khr: 41100,
+    change_currency: 'USD',
+  }));
+  assert.equal(usdAdjSale.change_currency, 'USD');
+  assert.equal(usdAdjSale.settlement_rounding_adjustment_currency, 'USD');
+  assert.equal(usdAdjSale.settlement_rounding_adjustment_khr, 0);
+  assert.ok(usdAdjSale.settlement_rounding_adjustment_usd < 0);
+
   const reportDashboard = await read(request('/reports/dashboard'));
   assert.equal(typeof reportDashboard.khr_invoice_rounding_adjustment, 'number');
-  assert.equal(typeof reportDashboard.settlement_rounding_adjustment, 'number');
-  assert.equal(typeof reportDashboard.refund_rounding_adjustment, 'number');
-  assert.ok(reportDashboard.refund_rounding_adjustment >= 44);
+  assert.equal(typeof reportDashboard.settlement_rounding_adjustment_usd, 'number');
+  assert.equal(typeof reportDashboard.settlement_rounding_adjustment_khr, 'number');
+  assert.equal(typeof reportDashboard.refund_rounding_adjustment_usd, 'number');
+  assert.equal(typeof reportDashboard.refund_rounding_adjustment_khr, 'number');
+  assert.ok(reportDashboard.settlement_rounding_adjustment_usd < 0);
+  assert.ok(reportDashboard.refund_rounding_adjustment_khr >= 44);
   assert.ok(reportDashboard.settlement_summary.khr_settled_total >= 4800);
   const reportCsvExport = await read(request('/reports/export/sales', 'POST'));
-  assert.match(reportCsvExport.csv_content, /Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj KHR,Refund Rounding Adj KHR/);
-  assert.match(reportCsvExport.csv_content, /KHR,700,0\.00,0\.0000,44\.0000,refund/);
+  assert.match(reportCsvExport.csv_content, /Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj USD,Settlement Rounding Adj KHR,Refund Rounding Adj USD,Refund Rounding Adj KHR/);
+  assert.match(reportCsvExport.csv_content, /KHR,700,0\.00,0\.0000,0\.0000,0\.0000,44\.0000,refund/);
+  // Ensure the USD settlement adjustment row puts non-zero value in USD column and 0.0000 in KHR column
+  const usdAdjRow = reportCsvExport.csv_content.split('\n').find(line => line.startsWith(usdAdjSale.reference_no + ','));
+  assert.ok(usdAdjRow, 'Expected USD-change sale row in CSV export');
+  const usdAdjCols = parse(usdAdjRow)[0];
+  assert.equal(usdAdjCols[12], '-0.0044');
+  assert.equal(usdAdjCols[13], '0.0000');
+
+  // Task 1 & 2: Cross-currency refund integrity (Scenarios A, B, C, E, F, G)
+  // Scenario A: $20 settled in 82,000 KHR -> 1st refund $10 USD -> final refund KHR must be 41,000 KHR (NOT 82,000)
+  const saleA = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 2 }], payment_method: 'cash', cash_tendered_khr: 82000,
+  }, { Cookie: cashierBCookie }));
+  const reqA1 = await read(request(`/sales/${saleA.id}/refund-requests`, 'POST', {
+    items: [{ sale_line_id: saleA.items[0].saleLineId, quantity: 1 }], payout_currency: 'USD',
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
+  await read(request(`/refund-requests/${reqA1.id}/approve`, 'POST'));
+  const execA1 = await read(request(`/refund-requests/${reqA1.id}/execute`, 'POST', undefined, {
+    'Idempotency-Key': randomUUID(), Cookie: cashierBCookie,
+  }));
+  assert.equal(execA1.payout_currency, 'USD');
+  assert.equal(execA1.payout_amount, 10);
+  const reqA2 = await read(request(`/sales/${saleA.id}/refund-requests`, 'POST', {
+    items: [{ sale_line_id: saleA.items[0].saleLineId, quantity: 1 }], payout_currency: 'KHR',
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
+  assert.equal(reqA2.authorized_payout_amount, 41000);
+  assert.equal(reqA2.refund_rounding_adjustment, 0);
+  await read(request(`/refund-requests/${reqA2.id}/approve`, 'POST'));
+  const execA2Key = randomUUID();
+  const execA2 = await read(request(`/refund-requests/${reqA2.id}/execute`, 'POST', undefined, {
+    'Idempotency-Key': execA2Key, Cookie: cashierBCookie,
+  }));
+  assert.equal(execA2.payout_currency, 'KHR');
+  assert.equal(execA2.payout_amount, 41000);
+  assert.equal(execA2.refund_rounding_adjustment, 0);
+  // Scenario G: Replay approved KHR refund execution with same Idempotency-Key
+  const execA2Replay = await read(request(`/refund-requests/${reqA2.id}/execute`, 'POST', undefined, {
+    'Idempotency-Key': execA2Key, Cookie: cashierBCookie,
+  }));
+  assert.equal(execA2Replay.return_id, execA2.return_id);
+  assert.equal(execA2Replay.payout_amount, 41000);
+
+  // Scenario B: $20 settled in 82,000 KHR -> 1st refund 41,000 KHR -> final refund $10 USD
+  const saleB = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 2 }], payment_method: 'cash', cash_tendered_khr: 82000,
+  }));
+  const retB1 = await read(request(`/sales/${saleB.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleB.items[0].saleLineId, quantity: 1 }], payout_currency: 'KHR',
+  }, { 'Idempotency-Key': randomUUID() }));
+  assert.equal(retB1.payout_currency, 'KHR');
+  assert.equal(retB1.payout_amount, 41000);
+  const retB2 = await read(request(`/sales/${saleB.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleB.items[0].saleLineId, quantity: 1 }], payout_currency: 'USD',
+  }, { 'Idempotency-Key': randomUUID() }));
+  assert.equal(retB2.payout_currency, 'USD');
+  assert.equal(retB2.payout_amount, 10);
+
+  // Scenario C: $20 settled in $20 USD -> 1st refund $10 USD -> final refund 41,000 KHR
+  const saleC = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 2 }], payment_method: 'cash', cash_tendered_usd: 20,
+  }));
+  const retC1 = await read(request(`/sales/${saleC.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleC.items[0].saleLineId, quantity: 1 }], payout_currency: 'USD',
+  }, { 'Idempotency-Key': randomUUID() }));
+  assert.equal(retC1.payout_amount, 10);
+  const retC2 = await read(request(`/sales/${saleC.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleC.items[0].saleLineId, quantity: 1 }], payout_currency: 'KHR',
+  }, { 'Idempotency-Key': randomUUID() }));
+  assert.equal(retC2.payout_currency, 'KHR');
+  assert.equal(retC2.payout_amount, 41000);
+
+  // Scenario E: Alternating USD/KHR partial refunds on $30 / 123,000 KHR sale
+  const saleE = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 3 }], payment_method: 'cash', cash_tendered_khr: 123000,
+  }));
+  const retE1 = await read(request(`/sales/${saleE.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleE.items[0].saleLineId, quantity: 1 }], payout_currency: 'USD',
+  }, { 'Idempotency-Key': randomUUID() }));
+  const retE2 = await read(request(`/sales/${saleE.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleE.items[0].saleLineId, quantity: 1 }], payout_currency: 'KHR',
+  }, { 'Idempotency-Key': randomUUID() }));
+  const retE3 = await read(request(`/sales/${saleE.id}/returns`, 'POST', {
+    items: [{ sale_line_id: saleE.items[0].saleLineId, quantity: 1 }], payout_currency: 'KHR',
+  }, { 'Idempotency-Key': randomUUID() }));
+  assert.equal(retE1.payout_amount * 4100 + retE2.payout_amount + retE3.payout_amount, 123000);
+
+  // Scenario F: Concurrent approved refund requests competing for the same remaining balance
+  const saleF = await read(request('/sales', 'POST', {
+    items: [{ product_id: p10.id, quantity: 1 }], payment_method: 'cash', cash_tendered_khr: 41000,
+  }, { Cookie: cashierBCookie }));
+  const reqF1 = await read(request(`/sales/${saleF.id}/refund-requests`, 'POST', {
+    items: [{ sale_line_id: saleF.items[0].saleLineId, quantity: 1 }], payout_currency: 'KHR',
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
+  const reqF2 = await read(request(`/sales/${saleF.id}/refund-requests`, 'POST', {
+    items: [{ sale_line_id: saleF.items[0].saleLineId, quantity: 1 }], payout_currency: 'USD',
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
+  await read(request(`/refund-requests/${reqF1.id}/approve`, 'POST'));
+  await read(request(`/refund-requests/${reqF2.id}/approve`, 'POST'));
+  const concurrentExecs = await Promise.all([
+    request(`/refund-requests/${reqF1.id}/execute`, 'POST', undefined, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }),
+    request(`/refund-requests/${reqF2.id}/execute`, 'POST', undefined, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }),
+  ]);
+  assert.equal(concurrentExecs.filter(r => r.status === 201).length, 1);
+  assert.equal(concurrentExecs.filter(r => r.status >= 400).length, 1);
 
   // Zero-total (100% discount) cash sale
   const zeroSale = await read(request('/sales', 'POST', {

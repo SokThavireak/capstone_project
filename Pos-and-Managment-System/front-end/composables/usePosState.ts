@@ -452,7 +452,15 @@ export const usePosState = () => {
   }
 
   const executeRefundRequest = async (reqId: number | string, idempotencyKey: string) => {
-    return await api.post<{ sale: SaleRecord; return_id: number; total_refund: number; refund_request: any }>(
+    return await api.post<{
+      sale: SaleRecord
+      return_id: number
+      total_refund: number
+      payout_currency?: 'USD' | 'KHR'
+      payout_amount?: number
+      refund_rounding_adjustment?: number
+      refund_request: any
+    }>(
       `/refund-requests/${reqId}/execute`,
       undefined,
       { 'Idempotency-Key': idempotencyKey }
