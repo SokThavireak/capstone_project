@@ -11,7 +11,7 @@
 
 export function printA5InvoiceIsolated(
   invoiceId?: string | number,
-  options: { newTab?: boolean; from?: 'pos' | 'sales' } = {}
+  options: { newTab?: boolean; from?: 'pos' | 'sales'; format?: 'a5' | '80mm' } = {}
 ): Promise<boolean> {
   return new Promise((resolve) => {
     if (!import.meta.client) {
@@ -22,6 +22,7 @@ export function printA5InvoiceIsolated(
     const queryParams = new URLSearchParams()
     if (invoiceId) queryParams.set('id', String(invoiceId))
     if (options.from) queryParams.set('from', options.from)
+    if (options.format) queryParams.set('format', options.format)
 
     const url = `/print/invoice?${queryParams.toString()}`
 

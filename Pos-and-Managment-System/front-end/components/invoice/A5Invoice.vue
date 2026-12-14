@@ -216,6 +216,10 @@
             </div>
 
             <template v-if="settlement.isExchange">
+              <div v-if="invoiceData?.replaces_reference_no" class="pt-1 border-t border-dashed border-stone-300 flex justify-between text-stone-500 text-[9px]">
+                <span>Original Invoice:</span>
+                <span class="font-mono font-bold">{{ invoiceData.replaces_reference_no }}</span>
+              </div>
               <div class="pt-1 border-t border-dashed border-stone-300 flex justify-between text-stone-600 text-[9.5px]">
                 <span>Transferred Value:</span>
                 <span class="font-mono tabular-nums">${{ settlement.transferredUSD.toFixed(2) }}</span>

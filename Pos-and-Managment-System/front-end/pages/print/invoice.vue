@@ -20,11 +20,31 @@
           <span class="font-bold text-stone-800 dark:text-stone-200">
             {{ targetInvoice?.reference_no || 'Invoice Preview' }}
           </span>
-          <span class="text-stone-400">• ISO A5 Portrait (148mm × 210mm)</span>
+          <span class="text-stone-400">
+            • {{ activeFormat === '80mm' ? '80mm Thermal Receipt' : 'ISO A5 Portrait (148mm × 210mm)' }}
+          </span>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-xl p-0.5 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-bold">
+          <button
+            type="button"
+            @click="activeFormat = 'a5'"
+            :class="activeFormat === 'a5' ? 'bg-white dark:bg-stone-900 text-[#8B263E] shadow-xs' : 'text-stone-500'"
+            class="px-3 py-1 rounded-lg cursor-pointer"
+          >
+            A5
+          </button>
+          <button
+            type="button"
+            @click="activeFormat = '80mm'"
+            :class="activeFormat === '80mm' ? 'bg-white dark:bg-stone-900 text-[#8B263E] shadow-xs' : 'text-stone-500'"
+            class="px-3 py-1 rounded-lg cursor-pointer"
+          >
+            80mm
+          </button>
+        </div>
         <button 
           type="button"
           @click="triggerPrint" :disabled="!targetInvoice"
@@ -33,18 +53,24 @@
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#C5A059]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
           </svg>
-          <span>Print A5 Invoice</span>
+          <span>{{ activeFormat === '80mm' ? 'Print 80mm Receipt' : 'Print A5 Invoice' }}</span>
         </button>
       </div>
     </header>
 
-    <!-- MAIN PREVIEW DESK: ISOLATED A5 SHEET ONLY -->
+    <!-- MAIN PREVIEW DESK: ISOLATED A5 OR 80MM SHEET -->
     <main class="flex-1 flex items-center justify-center p-4 sm:p-8 print:p-0">
       <div 
         v-if="targetInvoice" data-invoice-ready
         class="bg-white shadow-2xl print:shadow-none rounded-xl print:rounded-none overflow-hidden border border-stone-300 dark:border-stone-800 print:border-none"
       >
+        <InvoiceThermal80mmReceipt
+          v-if="activeFormat === '80mm'"
+          :invoice-data="targetInvoice"
+          :exchange-rate="exchangeRate"
+        />
         <InvoiceA5Invoice 
+          v-else
           :invoice-data="targetInvoice" 
           :exchange-rate="exchangeRate"
         />
@@ -86,6 +112,10 @@ const router = useRouter()
 const { fetchSale, lookupSale, storeSettings, recordInvoicePrint } = usePosState()
 
 const exchangeRate = computed(() => storeSettings.value?.exchangeRate || 4100)
+const activeFormat = ref<'a5' | '80mm'>(route.query.format === '80mm' ? '80mm' : 'a5')
+watch(() => route.query.format, (fmt) => {
+  activeFormat.value = fmt === '80mm' ? '80mm' : 'a5'
+})
 
 const targetInvoice = ref<Awaited<ReturnType<typeof fetchSale>> | null>(null)
 const loading = ref(true)

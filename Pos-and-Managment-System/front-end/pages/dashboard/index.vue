@@ -77,12 +77,13 @@
       Dashboard totals could not be loaded.
     </p>
 
-    <!-- 4 STORE METRIC STAT CARDS -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 md:gap-6">
+    <!-- STORE METRIC STAT CARDS -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5 md:gap-6">
       
-      <!-- CARD 1: REVENUE -->
+      <!-- CARD 1: ACTIVE SALES (NEW INVOICES ONLY) -->
       <NuxtLink
         to="/sales"
+        data-testid="dashboard-active-sales"
         class="bg-white dark:bg-[#1C181C] p-6 rounded-3xl border border-stone-200/70 dark:border-stone-800/80 shadow-xs hover:shadow-xl hover:-translate-y-1.5 active:scale-[0.98] transition-all duration-300 group block relative overflow-hidden"
       >
         <div class="w-12 h-12 rounded-full bg-[#7A1A24]/10 dark:bg-[#7A1A24]/30 text-[#7A1A24] dark:text-[#E6C98A] flex items-center justify-center mb-5 group-hover:scale-110 group-hover:rotate-6 transition-all duration-300 shadow-xs">
@@ -91,8 +92,8 @@
           </svg>
         </div>
 
-        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400 capitalize tracking-wide mb-1.5">
-          Net Sales
+        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400 tracking-wide mb-1.5">
+          Active Sales (NEW)
         </p>
         <p class="text-2xl md:text-3xl font-black text-stone-900 dark:text-white tracking-tight mb-3 tabular-nums font-mono">
           {{ periodReport ? formatUsd(periodReport.net_revenue) : '—' }}
@@ -102,12 +103,42 @@
           <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
           </svg>
-          <span>After refunds</span>
+          <span>Excludes RETURN invoices</span>
         </div>
       </NuxtLink>
 
-      <!-- CARD 2: REAL ESTIMATED PROFIT & MARGIN -->
+      <!-- CARD 2: ACTUAL COLLECTIONS (ORIGINAL + EXCHANGE TOP-UPS) -->
       <NuxtLink
+        to="/sales"
+        data-testid="dashboard-actual-collections"
+        class="bg-white dark:bg-[#1C181C] p-6 rounded-3xl border border-emerald-200/80 dark:border-emerald-900/60 shadow-xs hover:shadow-xl hover:-translate-y-1.5 active:scale-[0.98] transition-all duration-300 group block relative overflow-hidden"
+      >
+        <div class="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mb-5 group-hover:scale-110 group-hover:rotate-6 transition-all duration-300 shadow-xs">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+          </svg>
+        </div>
+
+        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400 tracking-wide mb-1.5">
+          Actual Collections
+        </p>
+        <p class="text-2xl md:text-3xl font-black text-emerald-700 dark:text-emerald-300 tracking-tight mb-2 tabular-nums font-mono">
+          {{ periodReport ? formatUsd(periodReport.actual_collections_usd ?? periodReport.additional_payments_total ?? 0) : '—' }}
+        </p>
+
+        <div class="space-y-0.5 text-[11px] font-mono text-stone-600 dark:text-stone-300">
+          <div data-testid="dashboard-exchange-topups">
+            Exchange Top-Ups: <strong>{{ periodReport ? formatUsd(periodReport.exchange_topup_collections_usd ?? 0) : '—' }}</strong>
+          </div>
+          <div class="text-[10px] text-stone-500 dark:text-stone-400">
+            USD {{ periodReport ? formatUsd(periodReport.settlement_summary?.usd_settled_total ?? 0) : '—' }} · KHR ៛{{ periodReport ? formatKhr(periodReport.settlement_summary?.khr_settled_total ?? 0) : '—' }}
+          </div>
+        </div>
+      </NuxtLink>
+
+      <!-- CARD 3: REAL ESTIMATED PROFIT & MARGIN (ADMIN / AUDITOR ONLY) -->
+      <NuxtLink
+        v-if="periodReport && periodReport.margin !== undefined"
         to="/sales"
         class="bg-white dark:bg-[#1C181C] p-6 rounded-3xl border border-stone-200/70 dark:border-stone-800/80 shadow-xs hover:shadow-xl hover:-translate-y-1.5 active:scale-[0.98] transition-all duration-300 group block relative overflow-hidden"
       >
@@ -121,20 +152,21 @@
           Gross Profit
         </p>
         <p class="text-2xl md:text-3xl font-black text-stone-900 dark:text-white tracking-tight mb-3 tabular-nums font-mono">
-          {{ periodReport ? formatUsd(periodReport.margin) : '—' }}
+          {{ formatUsd(periodReport.margin) }}
         </p>
 
         <div class="flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-300">
           <span class="text-[#C5A059] font-mono font-bold tabular-nums">
-            {{ periodReport ? `${periodReport.margin_percentage}%` : '—' }}
+            {{ `${periodReport.margin_percentage}%` }}
           </span>
           <span>Gross margin</span>
         </div>
       </NuxtLink>
 
-      <!-- CARD 3: TOTAL INVOICES -->
+      <!-- CARD 4: ACTIVE INVOICES -->
       <NuxtLink
         to="/sales"
+        data-testid="dashboard-active-invoices"
         class="bg-white dark:bg-[#1C181C] p-6 rounded-3xl border border-stone-200/70 dark:border-stone-800/80 shadow-xs hover:shadow-xl hover:-translate-y-1.5 active:scale-[0.98] transition-all duration-300 group block relative overflow-hidden"
       >
         <div class="w-12 h-12 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 flex items-center justify-center mb-5 group-hover:scale-110 group-hover:rotate-6 transition-all duration-300 shadow-xs">
@@ -143,8 +175,8 @@
           </svg>
         </div>
 
-        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400 capitalize tracking-wide mb-1.5">
-          Total Invoices
+        <p class="text-xs font-semibold text-stone-500 dark:text-stone-400 tracking-wide mb-1.5">
+          Active Invoices (NEW)
         </p>
         <p class="text-2xl md:text-3xl font-black text-stone-900 dark:text-white tracking-tight mb-3 tabular-nums font-mono">
           {{ totalInvoicesCount }}
@@ -154,7 +186,7 @@
           <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          <span>Completed Orders</span>
+          <span>{{ periodReport?.returned_invoices_count ? `${periodReport.returned_invoices_count} RETURN excluded` : 'Completed Orders' }}</span>
         </div>
       </NuxtLink>
 
@@ -560,6 +592,7 @@ const { data: weekReport, status: weekStatus } = useLazyAsyncData(
 )
 const periodReport = computed(() => periodStatus.value === 'success' ? periodData.value : null)
 const formatUsd = (amount) => `$${Number(amount).toFixed(2)}`
+const formatKhr = (amount) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(Number(amount) || 0))
 
 const totalInvoicesCount = computed(() => periodReport.value?.sales_count ?? '—')
 const totalProductsCount = computed(() => products.value.length)

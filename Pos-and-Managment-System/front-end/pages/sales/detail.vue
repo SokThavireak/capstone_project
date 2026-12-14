@@ -33,6 +33,14 @@
           </button>
           <button 
             type="button" 
+            @click="activeViewTab = '80mm'"
+            :class="activeViewTab === '80mm' ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs font-bold' : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'"
+            class="px-3 py-1.5 rounded-lg transition cursor-pointer"
+          >
+            80mm Receipt
+          </button>
+          <button 
+            type="button" 
             @click="activeViewTab = 'breakdown'"
             :class="activeViewTab === 'breakdown' ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs font-bold' : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'"
             class="px-3 py-1.5 rounded-lg transition cursor-pointer"
@@ -42,13 +50,22 @@
         </div>
 
         <button 
-          @click="triggerPrint" 
+          @click="triggerPrint('a5')" 
           class="flex-1 md:flex-none bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-800 px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-stone-50 dark:hover:bg-stone-800 transition whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 text-xs"
         >
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#C5A059]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
           </svg>
-          <span>{{ $t('actions.print') }}</span>
+          <span>Print A5</span>
+        </button>
+        <button 
+          @click="triggerPrint('80mm')" 
+          class="flex-1 md:flex-none bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-800 px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-stone-50 dark:hover:bg-stone-800 transition whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 text-xs"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#8B263E]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <span>Print 80mm</span>
         </button>
         <button
           v-if="canManageSales && sale.invoice_status !== 'RETURN' && !(sale.returned_total > 0)"
@@ -68,6 +85,15 @@
         <div class="shadow-2xl rounded-2xl overflow-hidden border border-stone-300 dark:border-stone-700 bg-white">
           <InvoiceA5Invoice 
             :invoice-data="sale" 
+          />
+        </div>
+      </div>
+
+      <!-- TAB 2: 80MM THERMAL RECEIPT PREVIEW -->
+      <div v-else-if="activeViewTab === '80mm'" class="flex justify-center p-4 md:p-6 bg-stone-200/50 dark:bg-black/40 rounded-3xl border border-stone-200/80 dark:border-stone-800/80 overflow-x-auto shadow-inner">
+        <div class="shadow-2xl rounded-2xl overflow-hidden border border-stone-300 dark:border-stone-700 bg-white">
+          <InvoiceThermal80mmReceipt
+            :invoice-data="sale"
           />
         </div>
       </div>
@@ -436,10 +462,10 @@ const orderDiscount = computed(() => sale.value
   : 0
 )
 
-const triggerPrint = async () => {
+const triggerPrint = async (format = 'a5') => {
   if (!sale.value?.id) return
   void recordInvoicePrint(sale.value.id).catch(() => {})
-  if (!await printA5InvoiceIsolated(sale.value.id, { from: 'sales' })) {
+  if (!await printA5InvoiceIsolated(sale.value.id, { from: 'sales', format })) {
     await showAlert('Check your connection and try again.', 'Invoice Could Not Print', 'error')
   }
 }

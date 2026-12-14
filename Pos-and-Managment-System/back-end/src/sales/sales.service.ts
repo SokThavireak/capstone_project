@@ -468,7 +468,10 @@ export class SalesService {
     });
     if (!sale) throw new NotFoundException('Invoice not found');
     this.assertCanAccessSale(sale, actor);
-    return this.mapSale(sale, actor);
+    const replacesRef = sale.replacesSaleId
+      ? (await this.saleRepo.findOne({ where: { id: sale.replacesSaleId }, select: ['id', 'referenceNo'], loadEagerRelations: false }))?.referenceNo ?? null
+      : null;
+    return this.mapSale(sale, actor, replacesRef);
   }
 
   async lookupSale(ref: string, actor?: User) {
@@ -484,7 +487,10 @@ export class SalesService {
       throw new NotFoundException(`Invoice ${trimmed} not found`);
     }
     this.assertCanAccessSale(sale, actor);
-    return this.mapSale(sale, actor);
+    const replacesRef = sale.replacesSaleId
+      ? (await this.saleRepo.findOne({ where: { id: sale.replacesSaleId }, select: ['id', 'referenceNo'], loadEagerRelations: false }))?.referenceNo ?? null
+      : null;
+    return this.mapSale(sale, actor, replacesRef);
   }
 
   async updateFulfillment(
@@ -607,7 +613,7 @@ export class SalesService {
           : null;
         return {
           original_sale: origSale ? this.mapSale(origSale, actor) : null,
-          replacement_sale: this.mapSale(existingReplacement, actor),
+          replacement_sale: this.mapSale(existingReplacement, actor, origSale?.referenceNo ?? null),
           transferred_payment_usd: Number(new Decimal(existingReplacement.transferredPaymentUsd || 0).toFixed(2)),
           additional_payment_usd: Number(new Decimal(existingReplacement.additionalPaymentUsd || 0).toFixed(2)),
           cash_refund: 0,
@@ -1029,7 +1035,7 @@ export class SalesService {
 
       return {
         original_sale: this.mapSale(originalSale, actor),
-        replacement_sale: this.mapSale(replacementSale, actor),
+        replacement_sale: this.mapSale(replacementSale, actor, originalSale.referenceNo),
         transferred_payment_usd: Number(transferredPaymentUsd.toFixed(2)),
         additional_payment_usd: Number(additionalPaymentUsd.toFixed(2)),
         cash_refund: 0,
@@ -1451,7 +1457,7 @@ export class SalesService {
     return new Map(lines.map((line, index) => [line.id, refundableAmounts[index]]));
   }
 
-  private mapSale(s: Sale, actor?: User) {
+  private mapSale(s: Sale, actor?: User, replacesReferenceNo?: string | null) {
     const hideCost = actor?.group?.code === 'CASHIER';
     const total = Number(s.total);
     const returnedTotal = Number(s.returnedTotal);
@@ -1494,6 +1500,7 @@ export class SalesService {
       sale_status: s.saleStatus,
       invoice_status: s.invoiceStatus || 'NEW',
       replaces_sale_id: s.replacesSaleId ?? null,
+      replaces_reference_no: replacesReferenceNo ?? null,
       replaced_by_sale_id: s.replacedBySaleId ?? null,
       return_reason: s.returnReason ?? null,
       returned_by_id: s.returnedById ?? null,

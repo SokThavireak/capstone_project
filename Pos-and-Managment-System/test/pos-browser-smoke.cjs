@@ -30,6 +30,7 @@ const seeded = await call('/auth/login', 'POST', { username:'admin', password })
 const cookie = seeded.headers.get('set-cookie').split(';')[0];
 const groups = await (await call('/groups','GET',undefined,cookie)).json();
 await call('/users','POST',{group_id:groups.find(group=>group.code==='CASHIER').id,name:'Browser Cashier',username:'browser_cashier',email:'browser-cashier@example.com',password},cookie);
+await call('/users','POST',{group_id:groups.find(group=>group.code==='CASHIER').id,name:'Other Cashier',username:'browser_cashier_2',email:'browser-cashier-2@example.com',password},cookie);
 const product = await (await call('/products','POST',{code:'BROWSER-SILK',name:'Browser silk',price:45,stock:10,unit:'m'},cookie)).json();
 
 const chrome = await chromium.launch({ executablePath: process.env.PIDAN_CHROME_PATH, headless: true });
@@ -111,7 +112,7 @@ try {
     await ownerPage.getByRole('heading',{name:'Invoice Not Found'}).waitFor();
     assert.equal(await ownerPage.getByRole('button',{name:'Print A5 Invoice'}).isDisabled(),true);
 
-    step = 'cashier direct exchange';
+    step = 'cashier direct higher-value exchange ($67.50 -> $90.00)';
     await page.goto(app+'/sales/detail?id='+recorded.id);
     await page.getByRole('button',{name:'Exchange Items'}).click();
     await page.locator('select').selectOption(String(product.id));
@@ -121,21 +122,109 @@ try {
     await page.getByRole('button',{name:'Confirm Exchange'}).click();
     await page.getByText('Exchange Completed',{exact:true}).waitFor();
     await page.locator('.swal2-confirm').click();
-    // Verify replacement A5 invoice shows $67.50 transferred, $22.50 top-up, $90.00 settled, $0.00 balance due
+    await page.waitForURL('**/sales/detail?id=*');
+    const replacementId = new URL(page.url()).searchParams.get('id');
+    assert.ok(replacementId && replacementId !== String(recorded.id));
+
+    step = 'hard reload and verify saved A5 and 80mm replacement receipts';
+    await page.reload();
     await page.getByText('Total Settled (PAID):',{exact:true}).first().waitFor();
-    const detailText = await page.locator('body').innerText();
-    assert.ok(detailText.includes('$67.50'));
-    assert.ok(detailText.includes('$22.50'));
-    assert.ok(detailText.includes('$90.00'));
-    assert.ok(detailText.includes('$0.00'));
-    assert.equal(await balance(),8);
+    const a5DetailText = await page.locator('body').innerText();
+    assert.ok(a5DetailText.includes(recorded.reference_no), 'A5 replacement must display original invoice reference');
+    assert.ok(a5DetailText.includes('$67.50'));
+    assert.ok(a5DetailText.includes('$22.50'));
+    assert.ok(a5DetailText.includes('$90.00'));
+    assert.ok(a5DetailText.includes('$0.00'));
+
+    // Preview 80mm tab on saved invoice detail
+    await page.getByRole('button',{name:'80mm Receipt'}).click();
+    await page.getByTestId('thermal-80mm-receipt').waitFor();
+    const inline80Text = await page.getByTestId('thermal-80mm-receipt').innerText();
+    assert.ok(inline80Text.includes(recorded.reference_no));
+    assert.ok(inline80Text.includes('$67.50'));
+    assert.ok(inline80Text.includes('$22.50'));
+    assert.ok(inline80Text.includes('$90.00'));
+    assert.ok(inline80Text.includes('$0.00'));
+    assert.ok(inline80Text.includes('PAID'));
+
+    // Dedicated /print/invoice?format=80mm route + print must not modify sales/stock
+    const salesBeforePrint = (await (await call('/sales','GET',undefined,cookie)).json()).length;
+    const stockBeforePrint = await balance();
+    await page.goto(app + '/print/invoice?id=' + replacementId + '&format=80mm&from=sales');
+    await page.locator('[data-invoice-ready]').waitFor();
+    const print80Text = await page.locator('[data-invoice-ready]').innerText();
+    assert.ok(print80Text.includes('Original Invoice:'));
+    assert.ok(print80Text.includes(recorded.reference_no));
+    assert.ok(print80Text.includes('Transferred Payment:'));
+    assert.ok(print80Text.includes('$67.50'));
+    assert.ok(print80Text.includes('Additional Payment:'));
+    assert.ok(print80Text.includes('$22.50'));
+    assert.ok(print80Text.includes('Total Settled:'));
+    assert.ok(print80Text.includes('$90.00'));
+    assert.ok(print80Text.includes('Balance Due:'));
+    assert.ok(print80Text.includes('$0.00'));
+    assert.ok(print80Text.includes('PAID'));
+    assert.ok(print80Text.includes('Browser Cashier'));
+    await page.getByRole('button',{name:'Print 80mm Receipt'}).click();
+    assert.equal((await (await call('/sales','GET',undefined,cookie)).json()).length, salesBeforePrint);
+    assert.equal(await balance(), stockBeforePrint);
+
+    step = 'equal-value exchange ($45 -> $45)';
+    await page.goto(app + '/pos');
+    await page.locator('#add-product-BROWSER-SILK').click();
+    await page.keyboard.press('F2');
+    await page.getByRole('button',{name:'Cash Payment'}).click();
+    await page.locator('#quickCompleteBtn').click();
+    await page.getByText('Sale Completed Successfully',{exact:true}).waitFor();
+    const allSalesNow = await (await call('/sales','GET',undefined,cookie)).json();
+    const eqSale = allSalesNow.find(s => s.total === 45 && s.invoice_status === 'NEW');
+    assert.ok(eqSale);
+    await page.goto(app + '/sales/detail?id=' + eqSale.id);
+    await page.getByRole('button',{name:'Exchange Items'}).click();
+    await page.locator('select').selectOption(String(product.id));
+    await page.getByRole('button',{name:'Add Item'}).click();
+    await page.getByRole('button',{name:'Confirm Exchange'}).click();
+    await page.getByText('Exchange Completed',{exact:true}).waitFor();
+    await page.locator('.swal2-confirm').click();
+    await page.getByText('Total Settled (PAID):',{exact:true}).first().waitFor();
+
+    step = 'verify browser dashboard displays actual collections matching API';
     const dashboard = await (await call('/reports/dashboard','GET',undefined,cookie)).json();
-    assert.equal(dashboard.net_revenue,90);
-    assert.equal(dashboard.returned_invoices_count,1);
-    assert.equal(dashboard.actual_collections_usd,90);
-    assert.equal(dashboard.original_sale_collections_usd,67.5);
-    assert.equal(dashboard.exchange_topup_collections_usd,22.5);
-    console.log('BROWSER Second session opened original receipt; unknown invoice blocked printing. Cashier exchanged $67.50 -> $90.00 (+$22.50, $0 refund, $0.00 due); stock 8 m, active net sales $90, actual collections $90.');
+    assert.equal(dashboard.net_revenue, 135);
+    assert.equal(dashboard.sales_count, 2);
+    assert.equal(dashboard.returned_invoices_count, 2);
+    assert.equal(dashboard.actual_collections_usd, 135);
+    assert.equal(dashboard.exchange_topup_collections_usd, 22.5);
+
+    await page.goto(app + '/dashboard');
+    await page.getByTestId('dashboard-actual-collections').waitFor();
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="dashboard-actual-collections"]');
+      return el && el.innerText.includes('$135.00');
+    });
+    const activeSalesText = await page.getByTestId('dashboard-active-sales').innerText();
+    const actualColText = await page.getByTestId('dashboard-actual-collections').innerText();
+    const topupText = await page.getByTestId('dashboard-exchange-topups').innerText();
+    const activeInvText = await page.getByTestId('dashboard-active-invoices').innerText();
+    assert.ok(activeSalesText.includes('$135.00'), 'Dashboard active sales must match API $135.00');
+    assert.ok(actualColText.includes('$135.00'), 'Dashboard actual collections must match API $135.00');
+    assert.ok(topupText.includes('$22.50'), 'Dashboard exchange top-ups must match API $22.50');
+    assert.ok(activeInvText.includes('2'), 'Dashboard active invoice count must match API 2');
+
+    step = 'verify another cashier cannot access saved replacement receipt';
+    const otherCashierCtx = await chrome.newContext({viewport:{width:1440,height:1000}});
+    try {
+      const otherPage = await otherCashierCtx.newPage();
+      await browserLogin(otherPage, 'browser_cashier_2', password);
+      await otherPage.waitForURL('**/dashboard');
+      await otherPage.goto(app + '/print/invoice?id=' + replacementId + '&format=80mm&from=sales');
+      await otherPage.getByRole('heading',{name:'Invoice Not Found'}).waitFor();
+      assert.equal(await otherPage.getByRole('button',{name:'Print 80mm Receipt'}).isDisabled(), true);
+    } finally {
+      await otherCashierCtx.close();
+    }
+    assert.equal(await balance(), 7);
+    console.log('BROWSER Verified A5 + 80mm saved replacement receipts ($67.50 transferred, $22.50 top-up, $90.00 settled, $0.00 due, PAID), equal-value exchange, dashboard actual collections ($135.00 / $22.50 top-ups), and cross-cashier isolation.');
   } catch (error) {
     console.error('Browser stage '+step+' at '+page.url());
     throw error;
