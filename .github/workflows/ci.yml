@@ -71,9 +71,15 @@ jobs:
         run: docker compose build
       - name: Inspect runtime Docker images and security headers
         working-directory: Pos-and-Managment-System
+        env:
+          DATABASE_PASSWORD: pidan_ci_image_build_only
         run: |
+          docker pull node:24-alpine >/dev/null
           docker image inspect node:24-alpine --format 'BASE_IMAGE={{.RepoTags}} DIGEST={{index .RepoDigests 0}}'
-          docker run --rm --entrypoint node pos-and-managment-system-frontend -e "
+          FE_IMG=$(docker compose config --images | grep frontend | head -n 1)
+          BE_IMG=$(docker compose config --images | grep backend | head -n 1)
+          echo "FE_IMG=$FE_IMG BE_IMG=$BE_IMG"
+          docker run --rm --entrypoint node "$FE_IMG" -e "
             const fs=require('fs'), cp=require('child_process');
             console.log('FE_NODE=' + process.version);
             console.log('FE_NPM=' + cp.execSync('npm -v').toString().trim());
@@ -84,7 +90,7 @@ jobs:
               console.log('FE_OUT_' + p + '=' + (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f,'utf8')).version : 'absent'));
             }
           "
-          docker run --rm --entrypoint node pos-and-managment-system-backend -e "
+          docker run --rm --entrypoint node "$BE_IMG" -e "
             const fs=require('fs'), cp=require('child_process');
             console.log('BE_NODE=' + process.version);
             console.log('BE_NPM=' + cp.execSync('npm -v').toString().trim());
