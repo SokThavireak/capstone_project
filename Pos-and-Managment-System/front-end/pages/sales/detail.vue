@@ -454,7 +454,7 @@ watch(saleId, async (id, _, onCleanup) => {
 
 const sale = computed(() => {
   if (!saleId.value) return null
-  return sales.value.find(s => String(s.id) === String(saleId.value)) ?? loadedSale.value
+  return loadedSale.value ?? sales.value.find(s => String(s.id) === String(saleId.value)) ?? null
 })
 
 const orderDiscount = computed(() => sale.value

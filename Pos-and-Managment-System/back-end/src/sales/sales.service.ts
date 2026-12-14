@@ -458,7 +458,21 @@ export class SalesService {
     if (range.end) qb.andWhere(`s.createdAt ${range.endOperator} :to`, { to: range.end });
 
     const sales = await qb.getMany();
-    return sales.map((s) => this.mapSale(s, actor));
+    const refById = new Map(sales.map((s) => [s.id, s.referenceNo]));
+    const missingReplacesIds = sales
+      .map((s) => s.replacesSaleId)
+      .filter((id): id is number => Boolean(id) && !refById.has(id));
+    if (missingReplacesIds.length > 0) {
+      const origs = await this.saleRepo
+        .createQueryBuilder('o')
+        .select(['o.id', 'o.referenceNo'])
+        .where('o.id IN (:...ids)', { ids: Array.from(new Set(missingReplacesIds)) })
+        .getMany();
+      for (const o of origs) refById.set(o.id, o.referenceNo);
+    }
+    return sales.map((s) =>
+      this.mapSale(s, actor, s.replacesSaleId ? (refById.get(s.replacesSaleId) ?? null) : null),
+    );
   }
 
   async getSale(id: number, actor?: User) {
