@@ -199,55 +199,21 @@
             </div>
           </div>
 
-          <!-- Refund Approval Requests -->
+          <!-- Historical Refund Requests (Read-Only Audit Trail) -->
           <div v-if="refundRequests.length > 0" class="p-5 rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/70 dark:border-stone-800/80 shadow-sm space-y-3">
-            <h4 class="text-xs font-semibold uppercase tracking-wider text-stone-500">Refund Requests</h4>
-            <div v-for="req in refundRequests" :key="req.id" class="p-3 rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200/70 dark:border-stone-700/60 space-y-2 text-xs">
+            <h4 class="text-xs font-semibold uppercase tracking-wider text-stone-500">Historical Refund Records</h4>
+            <div v-for="req in refundRequests" :key="req.id" class="p-3 rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200/70 dark:border-stone-700/60 space-y-1 text-xs">
               <div class="flex items-center justify-between gap-2">
                 <span class="font-mono font-bold text-stone-900 dark:text-stone-100">
                   #{{ req.id }} ·
                   <template v-if="req.payout_currency === 'KHR'">៛{{ Number(req.authorized_payout_amount || 0).toLocaleString() }} (USD ${{ Number(req.authorized_amount || 0).toFixed(2) }})</template>
                   <template v-else>${{ Number(req.authorized_amount || 0).toFixed(2) }}</template>
                 </span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase" :class="req.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : req.status === 'PENDING_APPROVAL' || req.status === 'STALE' ? 'bg-amber-100 text-amber-800' : req.status === 'COMPLETED' ? 'bg-sky-100 text-sky-800' : 'bg-rose-100 text-rose-800'">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-stone-200 text-stone-700 dark:bg-stone-700 dark:text-stone-200">
                   {{ req.status }}
                 </span>
               </div>
-              <p class="text-stone-500">
-                {{ req.reason || 'Customer return' }}
-                <span v-if="req.payout_currency === 'KHR' && Number(req.refund_rounding_adjustment || 0) !== 0" class="font-mono text-[11px] text-amber-700 dark:text-amber-400 ml-1">
-                  (Rounding adj: {{ Number(req.refund_rounding_adjustment) > 0 ? '+' : '' }}{{ Number(req.refund_rounding_adjustment) }} KHR)
-                </span>
-              </p>
-              <div class="flex flex-wrap gap-2 pt-1">
-                <button
-                  v-if="isAdmin && (req.status === 'PENDING_APPROVAL' || req.status === 'STALE')"
-                  type="button"
-                  @click="handleApproveRefund(req)"
-                  :disabled="submittingReturn"
-                  class="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  {{ req.status === 'STALE' ? 'Reauthorize Refund' : 'Approve Refund' }}
-                </button>
-                <button
-                  v-if="isAdmin && (req.status === 'PENDING_APPROVAL' || req.status === 'STALE')"
-                  type="button"
-                  @click="handleRejectRefund(req)"
-                  :disabled="submittingReturn"
-                  class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  Reject
-                </button>
-                <button
-                  v-if="canManageSales && req.status === 'APPROVED'"
-                  type="button"
-                  @click="handleExecuteRefund(req)"
-                  :disabled="submittingReturn"
-                  class="px-3 py-1.5 rounded-xl bg-[#8B263E] hover:bg-[#721F32] text-white font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  Execute Approved Refund
-                </button>
-              </div>
+              <p class="text-stone-500">{{ req.reason || 'Historical return' }}</p>
             </div>
           </div>
         </div>
@@ -360,14 +326,19 @@
             <div class="flex gap-2 text-xs">
               <button type="button" @click="exchangePaymentMethod = 'cash'" :class="exchangePaymentMethod === 'cash' ? 'bg-[#8B263E] text-white' : 'bg-stone-100 dark:bg-stone-800'" class="flex-1 py-2 rounded-xl font-semibold cursor-pointer">Cash Difference</button>
               <button type="button" @click="exchangePaymentMethod = 'khqr'" :class="exchangePaymentMethod === 'khqr' ? 'bg-[#8B263E] text-white' : 'bg-stone-100 dark:bg-stone-800'" class="flex-1 py-2 rounded-xl font-semibold cursor-pointer">KHQR Difference</button>
+              <button type="button" @click="exchangePaymentMethod = 'card'" :class="exchangePaymentMethod === 'card' ? 'bg-[#8B263E] text-white' : 'bg-stone-100 dark:bg-stone-800'" class="flex-1 py-2 rounded-xl font-semibold cursor-pointer">Card Difference</button>
             </div>
             <div v-if="exchangePaymentMethod === 'cash'" class="grid grid-cols-2 gap-2">
               <input v-model.number="exchangeTenderUSD" type="number" step="0.01" min="0" placeholder="Additional USD" class="px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-mono" />
               <input v-model.number="exchangeTenderKHR" type="number" step="100" min="0" placeholder="Additional KHR (×100)" class="px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-mono" />
             </div>
-            <label v-else class="flex items-center gap-2 text-xs">
+            <label v-else-if="exchangePaymentMethod === 'khqr'" class="flex items-center gap-2 text-xs">
               <input v-model="exchangeKhqrConfirmed" type="checkbox" />
-              I confirmed receipt of ${{ exchangeAdditionalDue.toFixed(2) }} via KHQR
+              I confirmed receipt of ${{ exchangeAdditionalDue.toFixed(2) }} via KHQR (manual cashier confirmation)
+            </label>
+            <label v-else class="flex items-center gap-2 text-xs">
+              <input v-model="exchangeCardConfirmed" type="checkbox" />
+              I confirmed receipt of ${{ exchangeAdditionalDue.toFixed(2) }} via card terminal (manual cashier confirmation)
             </label>
           </div>
         </div>
@@ -382,97 +353,6 @@
             class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
           >
             Confirm Exchange
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Partial Return Modal -->
-    <div v-if="showReturnModal && sale" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 print:hidden">
-      <div class="bg-white dark:bg-stone-900 rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden p-6 border border-stone-200 dark:border-stone-800 animate-fade-in">
-        <div class="flex justify-between items-center border-b border-stone-200 dark:border-stone-800 pb-3 mb-4">
-          <div>
-            <h3 class="text-lg font-bold text-stone-900 dark:text-stone-100">{{ $t('actions.process_return') }}</h3>
-            <p class="text-xs text-stone-500 font-mono">Invoice: {{ sale.reference_no }}</p>
-          </div>
-          <button @click="showReturnModal = false" :disabled="submittingReturn" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
-        </div>
-
-        <div class="space-y-3 max-h-64 overflow-y-auto pr-1 mb-4">
-          <div 
-            v-for="item in returnItemsState" 
-            :key="item.id" 
-            class="p-3 rounded-2xl border border-stone-200 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/50 flex items-center justify-between gap-4"
-          >
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-semibold truncate text-stone-900 dark:text-stone-100">{{ item.name }}</p>
-              <p class="text-xs text-stone-500 font-mono">
-                ${{ item.price.toFixed(2) }}/{{ item.unit }} • Bought: {{ item.quantity }} {{ item.unit }}
-                <span v-if="item.discount > 0" class="text-emerald-600 dark:text-emerald-400 font-medium ml-1">
-                  (-{{ item.discountType === 'fixed' ? `$${item.discount.toFixed(2)}` : `${item.discount}%` }})
-                </span>
-                <span v-if="item.previously_returned > 0" class="text-rose-500 font-medium ml-1">
-                  (Returned: {{ item.previously_returned }})
-                </span>
-              </p>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <label class="text-xs font-medium text-stone-500">Return Qty:</label>
-              <input 
-                v-model.number="item.returnQty" 
-                type="number" 
-                step="any" 
-                min="0" 
-                :max="item.maxReturnable" 
-                class="w-20 p-1.5 border border-stone-300 dark:border-stone-700 rounded-xl text-center font-medium text-sm bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 font-mono"
-              />
-              <span class="text-xs text-stone-500 font-mono">{{ item.unit }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl mb-4 flex justify-between items-center border border-stone-200/80 dark:border-stone-800">
-          <div>
-            <span class="text-xs uppercase font-medium text-stone-500">Refund Amount Due:</span>
-            <p class="text-xl font-bold font-mono text-[#8B263E] dark:text-[#E6C98A]">
-              <template v-if="returnPayoutCurrency === 'KHR'">៛{{ refund.khr.toLocaleString() }}</template>
-              <template v-else>${{ refund.usd.toFixed(2) }}</template>
-            </p>
-          </div>
-          <div class="text-right text-xs text-stone-500 space-y-1">
-            <div class="flex items-center justify-end gap-1">
-              <span class="mr-1 font-medium">Payout:</span>
-              <button
-                type="button"
-                @click="returnPayoutCurrency = 'USD'"
-                :class="returnPayoutCurrency === 'USD' ? 'bg-[#8B263E] text-white' : 'bg-stone-200 dark:bg-stone-800 text-stone-600 dark:text-stone-300'"
-                class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] cursor-pointer"
-              >USD</button>
-              <button
-                type="button"
-                @click="returnPayoutCurrency = 'KHR'"
-                :class="returnPayoutCurrency === 'KHR' ? 'bg-[#8B263E] text-white' : 'bg-stone-200 dark:bg-stone-800 text-stone-600 dark:text-stone-300'"
-                class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] cursor-pointer"
-              >KHR</button>
-            </div>
-            <p class="font-mono font-bold text-xs text-[#C5A059]">
-              <template v-if="returnPayoutCurrency === 'KHR'">Nominal: ${{ refund.usd.toFixed(2) }}</template>
-              <template v-else>In KHR: ៛{{ refund.khr.toLocaleString() }}</template>
-            </p>
-          </div>
-        </div>
-
-        <div class="flex gap-3 justify-end">
-          <button @click="showReturnModal = false" :disabled="submittingReturn" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
-            {{ $t('actions.cancel') }}
-          </button>
-          <button 
-            @click="submitReturn" 
-            :disabled="submittingReturn || !canReturn"
-            class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
-          >
-            Confirm Return & Restock
           </button>
         </div>
       </div>
@@ -566,6 +446,7 @@ const exchangePaymentMethod = ref('cash')
 const exchangeTenderUSD = ref(null)
 const exchangeTenderKHR = ref(null)
 const exchangeKhqrConfirmed = ref(false)
+const exchangeCardConfirmed = ref(false)
 const exchangeOperationKey = ref('')
 
 const getExchangeStorageKey = (id) => `pidan_pending_exchange_${id}`
@@ -584,6 +465,7 @@ const openExchangeModal = () => {
   exchangeTenderUSD.value = null
   exchangeTenderKHR.value = null
   exchangeKhqrConfirmed.value = false
+  exchangeCardConfirmed.value = false
   showExchangeModal.value = true
 }
 
@@ -609,6 +491,7 @@ const canSubmitExchange = computed(() => {
   if (exchangeItems.value.some(i => !(Number(i.quantity) > 0))) return false
   if (exchangeAdditionalDue.value === 0) return true
   if (exchangePaymentMethod.value === 'khqr') return exchangeKhqrConfirmed.value
+  if (exchangePaymentMethod.value === 'card') return exchangeCardConfirmed.value
   return canSubmitCashTender({
     cartTotal: exchangeAdditionalDue.value,
     cartTotalKHR: exchangeAdditionalDueKHR.value,
@@ -631,12 +514,14 @@ const submitExchange = async () => {
       ...(exchangeAdditionalDue.value > 0
         ? exchangePaymentMethod.value === 'khqr'
           ? { payment_method: 'khqr', khqr_confirmed: true }
-          : {
-              payment_method: 'cash',
-              cash_tendered_usd: Number(exchangeTenderUSD.value || 0),
-              cash_tendered_khr: Number(exchangeTenderKHR.value || 0),
-              change_currency: 'USD',
-            }
+          : exchangePaymentMethod.value === 'card'
+            ? { payment_method: 'card', card_confirmed: true }
+            : {
+                payment_method: 'cash',
+                cash_tendered_usd: Number(exchangeTenderUSD.value || 0),
+                cash_tendered_khr: Number(exchangeTenderKHR.value || 0),
+                change_currency: 'USD',
+              }
         : {}),
     }
     const res = await createSaleExchange(invoice.id, payload, exchangeOperationKey.value)

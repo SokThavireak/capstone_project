@@ -83,6 +83,10 @@ export class CreateSaleDto {
   @IsOptional()
   khqr_confirmed?: boolean;
 
+  @IsBoolean()
+  @IsOptional()
+  card_confirmed?: boolean;
+
   @Type(() => Number)
   @IsNumber()
   @HasDecimalPlaces(2)
@@ -193,6 +197,10 @@ export class CreateExchangeDto {
   @IsBoolean()
   @IsOptional()
   khqr_confirmed?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  card_confirmed?: boolean;
 
   @Type(() => Number)
   @IsNumber()

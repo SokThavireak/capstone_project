@@ -472,8 +472,9 @@ export const usePosState = () => {
     payload: {
       items: { product_id: number; quantity: number; discount?: number; discountType?: 'percent' | 'fixed' }[]
       reason?: string
-      payment_method?: 'cash' | 'khqr'
+      payment_method?: 'cash' | 'khqr' | 'card'
       khqr_confirmed?: boolean
+      card_confirmed?: boolean
       expected_additional_usd?: number
       cash_tendered_usd?: number
       cash_tendered_khr?: number
