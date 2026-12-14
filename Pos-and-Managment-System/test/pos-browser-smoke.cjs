@@ -86,6 +86,7 @@ try {
     await page.getByRole('button',{name:'Retry Original Checkout'}).click();
     await page.getByText('Sale Completed Successfully',{exact:true}).waitFor();
     await page.waitForFunction(() => window.posPrintAttempt === true);
+    await page.unroute('**/api/v1/sales');
     assert.equal(recorded.total,67.5);
     assert.equal(recorded.totalKHR,276800);
     assert.equal(recorded.change_usd,2.5);
@@ -122,7 +123,13 @@ try {
     await page.getByRole('button',{name:'Confirm Exchange'}).click();
     await page.getByText('Exchange Completed',{exact:true}).waitFor();
     await page.locator('.swal2-confirm').click();
-    await page.waitForURL('**/sales/detail?id=*');
+    await page.waitForFunction(
+      (origId) => {
+        const id = new URL(window.location.href).searchParams.get('id');
+        return Boolean(id) && id !== String(origId);
+      },
+      recorded.id,
+    );
     const replacementId = new URL(page.url()).searchParams.get('id');
     assert.ok(replacementId && replacementId !== String(recorded.id));
 
