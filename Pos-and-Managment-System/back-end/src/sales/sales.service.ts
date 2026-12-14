@@ -22,13 +22,16 @@ import { User } from '../users/entities/user.entity';
 import { AuditService } from '../audit/audit.service';
 import { businessDateRange } from '../common/business-date-range';
 import {
+  CreateExchangeDto,
   CreateReturnDto,
   CreateSaleDto,
   RejectRefundDto,
   UpdateFulfillmentDto,
 } from './dto/sales.dto';
 
-const usd = (amount: Decimal) => amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+const usd = (amount: Decimal) => roundUSD(amount);
+const changeRoundUSD = (amount: Decimal) =>
+  amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 const khr100 = (amount: Decimal) =>
   amount.div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100);
 
@@ -269,7 +272,7 @@ export class SalesService {
           const excessUsd = Decimal.max(0, tenderedUsd.minus(grandTotal));
           if (excessUsd.gt(0)) {
             if (changeCurrency === 'USD') {
-              changeUsd = roundUSD(excessUsd);
+              changeUsd = changeRoundUSD(excessUsd);
               changeKhr = new Decimal(0);
               settlementRoundingAdjustment = changeUsd.minus(excessUsd);
             } else {
@@ -297,7 +300,7 @@ export class SalesService {
           if (excessKhr.gt(0)) {
             if (changeCurrency === 'USD') {
               const rawChangeUsd = excessKhr.div(FX_RATE);
-              changeUsd = roundUSD(rawChangeUsd);
+              changeUsd = changeRoundUSD(rawChangeUsd);
               changeKhr = new Decimal(0);
               settlementRoundingAdjustment = changeUsd.minus(rawChangeUsd);
             } else {
@@ -342,8 +345,11 @@ export class SalesService {
         payableAmount: payableAmount.toFixed(2),
         settlementRoundingAdjustment: settlementRoundingAdjustment.toFixed(4),
         amountPaid: grandTotal.toFixed(4),
+        transferredPaymentUsd: '0.0000',
+        additionalPaymentUsd: grandTotal.toFixed(4),
         returnedTotal: '0.0000',
         saleStatus: 'completed',
+        invoiceStatus: 'NEW',
         fulfillmentStatus,
         paymentStatus: 'paid',
         paymentMethod,
@@ -536,6 +542,486 @@ export class SalesService {
     });
 
     return { recorded: true, reference_no: sale.referenceNo };
+  }
+
+  async createExchange(
+    originalSaleId: number,
+    dto: CreateExchangeDto,
+    actor: User,
+    headerIdemKey?: string,
+  ) {
+    const idempotencyKey = (dto.idempotency_key || headerIdemKey || '').trim() || null;
+    if (!idempotencyKey) {
+      throw new BadRequestException('Exchange operation key (Idempotency-Key) is required');
+    }
+    if (idempotencyKey.length > 128) {
+      throw new BadRequestException('Exchange operation key cannot exceed 128 characters');
+    }
+
+    const paymentMethod = dto.payment_method || 'cash';
+    const payloadHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          originalSaleId,
+          items: dto.items.map((i) => ({
+            product_id: i.product_id,
+            quantity: new Decimal(i.quantity).toFixed(4),
+            discount: new Decimal(i.discount ?? 0).toFixed(4),
+            discountType: i.discountType || 'percent',
+          })),
+          global_discount: new Decimal(dto.global_discount ?? 0).toFixed(4),
+          global_discount_type: dto.global_discount_type || 'percent',
+          reason: dto.reason?.trim() || '',
+          payment_method: paymentMethod,
+          khqr_confirmed: Boolean(dto.khqr_confirmed),
+          cash_tendered_usd: dto.cash_tendered_usd ?? null,
+          cash_tendered_khr: dto.cash_tendered_khr ?? null,
+          change_currency: dto.change_currency || 'USD',
+          expected_additional_usd: dto.expected_additional_usd ?? null,
+          exchange_rate: dto.exchange_rate ?? null,
+        }),
+      )
+      .digest('hex');
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`exchange:${actor.id}:${idempotencyKey}`],
+      );
+
+      const existingReplacement = await manager.findOne(Sale, {
+        where: { cashierId: actor.id, idempotencyKey },
+        relations: ['items'],
+      });
+      if (existingReplacement) {
+        if (existingReplacement.payloadHash && existingReplacement.payloadHash !== payloadHash) {
+          throw new ConflictException(
+            'Exchange operation key has already been used with a different payload',
+          );
+        }
+        const origSale = existingReplacement.replacesSaleId
+          ? await manager.findOne(Sale, {
+              where: { id: existingReplacement.replacesSaleId },
+              relations: ['items'],
+            })
+          : null;
+        return {
+          original_sale: origSale ? this.mapSale(origSale, actor) : null,
+          replacement_sale: this.mapSale(existingReplacement, actor),
+          transferred_payment_usd: Number(new Decimal(existingReplacement.transferredPaymentUsd || 0).toFixed(2)),
+          additional_payment_usd: Number(new Decimal(existingReplacement.additionalPaymentUsd || 0).toFixed(2)),
+          cash_refund: 0,
+        };
+      }
+
+      const exchangeRate = new Decimal(FIXED_EXCHANGE_RATE);
+      if (dto.exchange_rate !== undefined && !new Decimal(dto.exchange_rate).eq(exchangeRate)) {
+        throw new ConflictException(
+          `Exchange rate is permanently fixed at ${FIXED_EXCHANGE_RATE} KHR/USD.`,
+        );
+      }
+
+      const originalSale = await manager
+        .createQueryBuilder(Sale, 's')
+        .setLock('pessimistic_write')
+        .where('s.id = :id', { id: originalSaleId })
+        .getOne();
+      if (!originalSale) {
+        throw new NotFoundException('Original invoice not found');
+      }
+      this.assertCanAccessSale(originalSale, actor);
+
+      originalSale.items = await manager
+        .createQueryBuilder(SaleLine, 'sl')
+        .setLock('pessimistic_write')
+        .where('sl.saleId = :saleId', { saleId: originalSale.id })
+        .orderBy('sl.id', 'ASC')
+        .getMany();
+
+      if (originalSale.invoiceStatus === 'RETURN' || originalSale.replacedBySaleId !== null) {
+        throw new ConflictException(
+          `Invoice ${originalSale.referenceNo} has already been returned/exchanged`,
+        );
+      }
+      if (new Decimal(originalSale.returnedTotal || 0).gt(0)) {
+        throw new ConflictException(
+          `Invoice ${originalSale.referenceNo} has historical refund records and cannot be exchanged`,
+        );
+      }
+
+      const allProductIds = Array.from(
+        new Set([
+          ...originalSale.items.map((l) => l.productId),
+          ...dto.items.map((i) => i.product_id),
+        ]),
+      ).sort((a, b) => a - b);
+
+      const products = allProductIds.length
+        ? await manager
+            .createQueryBuilder(Product, 'p')
+            .leftJoinAndSelect('p.color', 'color')
+            .setLock('pessimistic_write', undefined, ['p'])
+            .where('p.id IN (:...ids)', { ids: allProductIds })
+            .orderBy('p.id', 'ASC')
+            .getMany()
+        : [];
+      const productMap = new Map(products.map((p) => [p.id, p]));
+
+      const restoredQtyByProduct = new Map<number, Decimal>();
+      for (const origLine of originalSale.items) {
+        if (!origLine.isService) {
+          const prev = restoredQtyByProduct.get(origLine.productId) || new Decimal(0);
+          restoredQtyByProduct.set(origLine.productId, prev.plus(origLine.quantity));
+        }
+      }
+
+      const requestedQtyByProduct = new Map<number, Decimal>();
+      for (const item of dto.items) {
+        const p = productMap.get(item.product_id);
+        if (!p || !p.isActive) {
+          throw new BadRequestException(`Product #${item.product_id} not found or inactive`);
+        }
+        if (!p.isService) {
+          const prev = requestedQtyByProduct.get(p.id) || new Decimal(0);
+          requestedQtyByProduct.set(p.id, prev.plus(item.quantity));
+        }
+      }
+
+      for (const [productId, reqQty] of requestedQtyByProduct.entries()) {
+        const p = productMap.get(productId)!;
+        const restoredQty = restoredQtyByProduct.get(productId) || new Decimal(0);
+        const availableAfterRestore = new Decimal(p.stock).plus(restoredQty);
+        if (availableAfterRestore.lessThan(reqQty)) {
+          throw new ConflictException(
+            `Insufficient stock for ${p.name} (${p.code}): available ${availableAfterRestore.toFixed(2)} ${p.unit}, requested ${reqQty.toFixed(2)} ${p.unit}`,
+          );
+        }
+      }
+
+      let subtotal = new Decimal(0);
+      let itemDiscountsTotal = new Decimal(0);
+      const preparedLines = dto.items.map((item) => {
+        const p = productMap.get(item.product_id)!;
+        const price = new Decimal(p.price);
+        const qty = new Decimal(item.quantity);
+        const lineGross = price.times(qty);
+        const discVal = new Decimal(item.discount ?? 0);
+        const discType = item.discountType || 'percent';
+
+        let lineDisc = new Decimal(0);
+        if (discType === 'fixed') {
+          lineDisc = Decimal.min(discVal, lineGross);
+        } else {
+          if (discVal.gt(100)) {
+            throw new BadRequestException('Percentage line discount cannot exceed 100%');
+          }
+          lineDisc = lineGross.times(discVal).div(100);
+        }
+        lineDisc = Decimal.min(lineGross, usd(lineDisc));
+        const afterLineDisc = lineGross.minus(lineDisc);
+
+        subtotal = subtotal.plus(lineGross);
+        itemDiscountsTotal = itemDiscountsTotal.plus(lineDisc);
+
+        return { product: p, qty, price, discVal, discType, lineDisc, afterLineDisc };
+      });
+
+      const afterItemDiscounts = subtotal.minus(itemDiscountsTotal);
+      const globalDiscVal = new Decimal(dto.global_discount ?? 0);
+      const globalDiscType = dto.global_discount_type || 'percent';
+
+      let globalDiscAmount = new Decimal(0);
+      if (globalDiscType === 'fixed') {
+        globalDiscAmount = Decimal.min(globalDiscVal, afterItemDiscounts);
+      } else {
+        if (globalDiscVal.gt(100)) {
+          throw new BadRequestException('Percentage order discount cannot exceed 100%');
+        }
+        globalDiscAmount = afterItemDiscounts.times(globalDiscVal).div(100);
+      }
+      globalDiscAmount = usd(globalDiscAmount);
+
+      const replacementTotal = usd(Decimal.max(0, afterItemDiscounts.minus(globalDiscAmount)));
+      const originalValue = usd(new Decimal(originalSale.amountPaid));
+
+      if (replacementTotal.lessThan(originalValue)) {
+        throw new BadRequestException(
+          `Replacement invoice value ($${replacementTotal.toFixed(2)}) must be equal to or greater than the original invoice value ($${originalValue.toFixed(2)}). Cash refunds are not permitted.`,
+        );
+      }
+
+      const transferredPaymentUsd = originalValue;
+      const additionalPaymentUsd = usd(replacementTotal.minus(originalValue));
+
+      if (
+        dto.expected_additional_usd !== undefined &&
+        !additionalPaymentUsd.eq(dto.expected_additional_usd)
+      ) {
+        throw new ConflictException(
+          'The additional exchange amount changed. Review updated prices before confirming.',
+        );
+      }
+
+      const rawTotalKhr = replacementTotal.times(exchangeRate);
+      const totalKHR = khr100(rawTotalKhr);
+      const khrRoundingAdjustment = totalKHR.minus(rawTotalKhr);
+
+      const additionalRawKhr = additionalPaymentUsd.times(exchangeRate);
+      const additionalTotalKhr = khr100(additionalRawKhr);
+
+      const tenderedUsd = new Decimal(dto.cash_tendered_usd ?? 0);
+      const tenderedKhr = new Decimal(dto.cash_tendered_khr ?? 0);
+      const changeCurrency = dto.change_currency || 'USD';
+      let settlementCurrency: 'USD' | 'KHR' = 'USD';
+      let payableAmount = additionalPaymentUsd;
+      let settlementRoundingAdjustment = new Decimal(0);
+      let changeUsd = new Decimal(0);
+      let changeKhr = new Decimal(0);
+
+      if (additionalPaymentUsd.gt(0)) {
+        if (paymentMethod === 'khqr') {
+          if (!dto.khqr_confirmed || dto.expected_additional_usd === undefined) {
+            throw new BadRequestException(
+              'KHQR payment requires cashier confirmation of the additional amount received',
+            );
+          }
+          settlementCurrency = 'USD';
+          payableAmount = additionalPaymentUsd;
+        } else if (paymentMethod === 'cash') {
+          if (
+            !tenderedUsd.isFinite() ||
+            !tenderedKhr.isFinite() ||
+            tenderedUsd.isNegative() ||
+            tenderedKhr.isNegative()
+          ) {
+            throw new BadRequestException('Invalid cash tender amount');
+          }
+          if (!tenderedKhr.mod(100).isZero()) {
+            throw new BadRequestException('KHR cash tender must be a whole multiple of 100 riel');
+          }
+          if (tenderedUsd.isZero() && tenderedKhr.isZero()) {
+            throw new BadRequestException('Additional cash tender is required for higher-value exchange');
+          }
+          if (tenderedKhr.isZero()) {
+            settlementCurrency = 'USD';
+            payableAmount = additionalPaymentUsd;
+            if (tenderedUsd.lessThan(additionalPaymentUsd)) {
+              throw new BadRequestException(
+                `Insufficient additional tender: difference is $${additionalPaymentUsd.toFixed(2)}, tendered $${tenderedUsd.toFixed(2)}`,
+              );
+            }
+            const excessUsd = Decimal.max(0, tenderedUsd.minus(additionalPaymentUsd));
+            if (excessUsd.gt(0)) {
+              if (changeCurrency === 'USD') {
+                changeUsd = changeRoundUSD(excessUsd);
+                settlementRoundingAdjustment = changeUsd.minus(excessUsd);
+              } else {
+                const rawChangeKhr = excessUsd.times(FX_RATE);
+                changeKhr = roundKHR(rawChangeKhr);
+                settlementRoundingAdjustment = changeKhr.minus(rawChangeKhr);
+              }
+            }
+          } else {
+            if (additionalTotalKhr.isZero()) {
+              throw new BadRequestException(
+                'Positive additional balances below 50 KHR must be settled in USD',
+              );
+            }
+            settlementCurrency = 'KHR';
+            payableAmount = additionalTotalKhr;
+            const totalTenderedKhr = tenderedUsd.times(FX_RATE).plus(tenderedKhr);
+            if (totalTenderedKhr.lessThan(additionalTotalKhr)) {
+              throw new BadRequestException(
+                `Insufficient additional tender: difference is $${additionalPaymentUsd.toFixed(2)} (៛${additionalTotalKhr.toFixed(0)}), tendered ៛${totalTenderedKhr.toFixed(0)}`,
+              );
+            }
+            const excessKhr = Decimal.max(0, totalTenderedKhr.minus(additionalTotalKhr));
+            if (excessKhr.gt(0)) {
+              if (changeCurrency === 'USD') {
+                const rawChangeUsd = excessKhr.div(FX_RATE);
+                changeUsd = changeRoundUSD(rawChangeUsd);
+                settlementRoundingAdjustment = changeUsd.minus(rawChangeUsd);
+              } else {
+                changeKhr = roundKHR(excessKhr);
+                settlementRoundingAdjustment = changeKhr.minus(excessKhr);
+              }
+            }
+          }
+        }
+      }
+
+      const lineWeights = preparedLines.map((line) => line.afterLineDisc);
+      const roundedLines = allocateUSD(usd(afterItemDiscounts), lineWeights);
+      const lineAllocations = allocateUSD(globalDiscAmount, roundedLines);
+      const netLineTotals = roundedLines.map((line, index) => line.minus(lineAllocations[index]));
+
+      const [{ next_val }] = await manager.query(
+        "SELECT nextval('sales_reference_seq') AS next_val",
+      );
+      const referenceNo = `PK-${String(next_val).padStart(5, '0')}`;
+
+      const replacementSale = await manager.save(
+        Sale,
+        manager.create(Sale, {
+          referenceNo,
+          idempotencyKey,
+          payloadHash,
+          orderType: originalSale.orderType,
+          pickupDate: originalSale.pickupDate,
+          tailoringNote: originalSale.tailoringNote,
+          subtotal: subtotal.toFixed(4),
+          itemDiscounts: itemDiscountsTotal.toFixed(4),
+          globalDiscount: globalDiscVal.toFixed(4),
+          globalDiscountType: globalDiscType,
+          total: replacementTotal.toFixed(4),
+          exchangeRate: exchangeRate.toFixed(4),
+          totalKHR: totalKHR.toFixed(0),
+          rawTotalKhr: rawTotalKhr.toFixed(2),
+          khrRoundingAdjustment: khrRoundingAdjustment.toFixed(2),
+          cashTenderedUsd: additionalPaymentUsd.gt(0) ? tenderedUsd.toFixed(4) : '0.0000',
+          cashTenderedKhr: additionalPaymentUsd.gt(0) ? tenderedKhr.toFixed(2) : '0.00',
+          changeUsd: changeUsd.toFixed(4),
+          changeKhr: changeKhr.toFixed(2),
+          changeCurrency,
+          settlementCurrency,
+          payableAmount: payableAmount.toFixed(2),
+          settlementRoundingAdjustment: settlementRoundingAdjustment.toFixed(4),
+          amountPaid: replacementTotal.toFixed(4),
+          transferredPaymentUsd: transferredPaymentUsd.toFixed(4),
+          additionalPaymentUsd: additionalPaymentUsd.toFixed(4),
+          returnedTotal: '0.0000',
+          saleStatus: 'completed',
+          invoiceStatus: 'NEW',
+          replacesSaleId: originalSale.id,
+          fulfillmentStatus: originalSale.orderType === 'tailoring' ? 'pending' : 'completed',
+          paymentStatus: 'paid',
+          paymentMethod: additionalPaymentUsd.gt(0) ? paymentMethod : originalSale.paymentMethod,
+          khqrConfirmed: additionalPaymentUsd.gt(0) && paymentMethod === 'khqr' ? Boolean(dto.khqr_confirmed) : false,
+          customerName: originalSale.customerName,
+          customerPhone: originalSale.customerPhone,
+          cashierId: actor.id,
+          cashierName: actor.name,
+        }),
+      );
+
+      const replacementLines: SaleLine[] = [];
+      for (let i = 0; i < preparedLines.length; i++) {
+        const l = preparedLines[i];
+        const savedLine = await manager.save(
+          SaleLine,
+          manager.create(SaleLine, {
+            saleId: replacementSale.id,
+            productId: l.product.id,
+            productCode: l.product.code,
+            name: l.product.name,
+            unit: l.product.unit,
+            cost: l.product.cost,
+            price: l.price.toFixed(4),
+            quantity: l.qty.toFixed(4),
+            discount: l.discVal.toFixed(4),
+            discountType: l.discType,
+            lineDiscountAmount: l.lineDisc.toFixed(4),
+            orderDiscountAllocated: lineAllocations[i].toFixed(4),
+            netLineTotal: netLineTotals[i].toFixed(4),
+            returnedQuantity: '0.0000',
+            refundedAmount: '0.0000',
+            colorName: l.product.color?.name || '',
+            colorCode: l.product.color?.code || '',
+            isService: l.product.isService,
+          }),
+        );
+        replacementLines.push(savedLine);
+      }
+      replacementSale.items = replacementLines;
+
+      // Mark original invoice RETURN and link to replacement invoice
+      originalSale.invoiceStatus = 'RETURN';
+      originalSale.saleStatus = 'returned';
+      originalSale.replacedBySaleId = replacementSale.id;
+      originalSale.returnReason = dto.reason?.trim() || 'Item exchange';
+      originalSale.returnedById = actor.id;
+      originalSale.returnedByName = actor.name;
+      originalSale.returnedAt = new Date();
+      await manager.save(Sale, originalSale);
+
+      // Restore stock for original physical items
+      for (const origLine of originalSale.items) {
+        if (!origLine.isService) {
+          const p = productMap.get(origLine.productId);
+          if (p) {
+            p.stock = new Decimal(p.stock).plus(origLine.quantity).toFixed(4);
+            await manager.save(Product, p);
+            await manager.save(
+              StockMovement,
+              manager.create(StockMovement, {
+                referenceNo: `EXR-${originalSale.referenceNo}`,
+                productId: p.id,
+                unit: p.unit,
+                quantity: new Decimal(origLine.quantity).toFixed(4),
+                movementType: 'exchange_return',
+                reason: `Exchange return of ${originalSale.referenceNo} -> ${replacementSale.referenceNo}: ${originalSale.returnReason}`,
+                actorId: actor.id,
+                actorName: actor.name,
+              }),
+            );
+          }
+        }
+      }
+
+      // Deduct stock for replacement physical items
+      for (const l of preparedLines) {
+        if (!l.product.isService) {
+          l.product.stock = new Decimal(l.product.stock).minus(l.qty).toFixed(4);
+          await manager.save(Product, l.product);
+          await manager.save(
+            StockMovement,
+            manager.create(StockMovement, {
+              referenceNo: `EXS-${replacementSale.referenceNo}`,
+              productId: l.product.id,
+              unit: l.product.unit,
+              quantity: l.qty.negated().toFixed(4),
+              movementType: 'exchange_sale',
+              reason: `Exchange replacement ${replacementSale.referenceNo} for ${originalSale.referenceNo}`,
+              actorId: actor.id,
+              actorName: actor.name,
+            }),
+          );
+        }
+      }
+
+      await this.auditService.log(
+        {
+          actorId: actor.id,
+          userName: actor.name,
+          actorRole: actor.group?.code || null,
+          action: 'SALE_EXCHANGED',
+          entityType: 'sale',
+          entityId: replacementSale.referenceNo,
+          description: `Exchanged ${originalSale.referenceNo} ($${originalValue.toFixed(2)}) -> ${replacementSale.referenceNo} ($${replacementTotal.toFixed(2)}; transferred $${transferredPaymentUsd.toFixed(2)}, additional $${additionalPaymentUsd.toFixed(2)}, refund $0.00)`,
+          metadata: {
+            original_sale_id: originalSale.id,
+            original_reference_no: originalSale.referenceNo,
+            replacement_sale_id: replacementSale.id,
+            replacement_reference_no: replacementSale.referenceNo,
+            transferred_payment_usd: Number(transferredPaymentUsd.toFixed(2)),
+            additional_payment_usd: Number(additionalPaymentUsd.toFixed(2)),
+            cash_refund: 0,
+            reason: originalSale.returnReason,
+          },
+        },
+        manager,
+      );
+
+      return {
+        original_sale: this.mapSale(originalSale, actor),
+        replacement_sale: this.mapSale(replacementSale, actor),
+        transferred_payment_usd: Number(transferredPaymentUsd.toFixed(2)),
+        additional_payment_usd: Number(additionalPaymentUsd.toFixed(2)),
+        cash_refund: 0,
+      };
+    });
+
+    return result;
   }
 
   private computeReturnTotals(sale: Sale, items: Array<{ sale_line_id: number; quantity: number }>) {
@@ -1295,9 +1781,18 @@ export class SalesService {
       settlement_rounding_adjustment_usd: (s.changeCurrency || 'USD') === 'USD' ? Number(s.settlementRoundingAdjustment || 0) : 0,
       settlement_rounding_adjustment_khr: s.changeCurrency === 'KHR' ? Number(s.settlementRoundingAdjustment || 0) : 0,
       amount_paid: Number(s.amountPaid),
+      transferred_payment_usd: Number(s.transferredPaymentUsd || 0),
+      additional_payment_usd: Number(s.additionalPaymentUsd ?? s.amountPaid),
       returned_total: returnedTotal,
       net_total: Number(new Decimal(total).minus(returnedTotal).toFixed(2)),
       sale_status: s.saleStatus,
+      invoice_status: s.invoiceStatus || 'NEW',
+      replaces_sale_id: s.replacesSaleId ?? null,
+      replaced_by_sale_id: s.replacedBySaleId ?? null,
+      return_reason: s.returnReason ?? null,
+      returned_by_id: s.returnedById ?? null,
+      returned_by_name: s.returnedByName ?? null,
+      returned_at: s.returnedAt ? s.returnedAt.toISOString() : null,
       fulfillment_status: s.fulfillmentStatus,
       payment_status: s.paymentStatus,
       payment_method: s.paymentMethod,

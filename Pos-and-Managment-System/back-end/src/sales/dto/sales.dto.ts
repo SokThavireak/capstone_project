@@ -164,3 +164,69 @@ export class UpdateFulfillmentDto {
   @IsNotEmpty()
   fulfillment_status: string;
 }
+
+export class CreateExchangeDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => CheckoutItemDto)
+  items: CheckoutItemDto[];
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  global_discount?: number;
+
+  @IsIn(['percent', 'fixed'])
+  @IsOptional()
+  global_discount_type?: 'percent' | 'fixed';
+
+  @IsString()
+  @IsOptional()
+  reason?: string;
+
+  @IsIn(['cash', 'khqr', 'card'])
+  @IsOptional()
+  payment_method?: 'cash' | 'khqr' | 'card';
+
+  @IsBoolean()
+  @IsOptional()
+  khqr_confirmed?: boolean;
+
+  @Type(() => Number)
+  @IsNumber()
+  @HasDecimalPlaces(2)
+  @Min(0)
+  @IsOptional()
+  expected_additional_usd?: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @HasDecimalPlaces(2)
+  @Min(0)
+  @IsOptional()
+  cash_tendered_usd?: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @HasDecimalPlaces(0)
+  @Min(0)
+  @IsOptional()
+  cash_tendered_khr?: number;
+
+  @IsIn(['USD', 'KHR'])
+  @IsOptional()
+  change_currency?: 'USD' | 'KHR';
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(3500)
+  @Max(5000)
+  @IsOptional()
+  exchange_rate?: number;
+
+  @IsString()
+  @IsOptional()
+  idempotency_key?: string;
+}

@@ -481,14 +481,14 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.ok(reportDashboard.refund_rounding_adjustment_khr >= 44);
   assert.ok(reportDashboard.settlement_summary.khr_settled_total >= 4800);
   const reportCsvExport = await read(request('/reports/export/sales', 'POST'));
-  assert.match(reportCsvExport.csv_content, /Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj USD,Settlement Rounding Adj KHR,Refund Rounding Adj USD,Refund Rounding Adj KHR/);
+  assert.match(reportCsvExport.csv_content, /Invoice Status,Replaces Sale ID,Replaced By Sale ID,Transferred Payment USD,Additional Payment USD,Settlement Currency,Payable Amount,Total USD,Refunded USD,Net USD,Payout Currency,Payout Amount,Invoice Rounding Adj KHR,Settlement Rounding Adj USD,Settlement Rounding Adj KHR,Refund Rounding Adj USD,Refund Rounding Adj KHR/);
   assert.match(reportCsvExport.csv_content, /KHR,700,0\.00,0\.0000,0\.0000,0\.0000,44\.0000,refund/);
   // Ensure the USD settlement adjustment row puts non-zero value in USD column and 0.0000 in KHR column
   const usdAdjRow = reportCsvExport.csv_content.split('\n').find(line => line.startsWith(usdAdjSale.reference_no + ','));
   assert.ok(usdAdjRow, 'Expected USD-change sale row in CSV export');
   const usdAdjCols = parse(usdAdjRow)[0];
-  assert.equal(usdAdjCols[12], '-0.0044');
-  assert.equal(usdAdjCols[13], '0.0000');
+  assert.equal(usdAdjCols[17], '-0.0044');
+  assert.equal(usdAdjCols[18], '0.0000');
 
   // Task 1 & 2: Cross-currency refund integrity (Scenarios A, B, C, E, F, G)
   // Scenario A: $20 settled in 82,000 KHR -> 1st refund $10 USD -> final refund KHR must be 41,000 KHR (NOT 82,000)
@@ -635,18 +635,18 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   const reqB = await read(request(`/sales/${thirdSale.id}/refund-requests`, 'POST', {
     items: [{ sale_line_id: thirdSale.items[0].saleLineId, quantity: 1 }],
   }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
-  assert.equal(reqA.authorized_amount, 3.33);
-  assert.equal(reqB.authorized_amount, 3.33);
+  assert.equal(reqA.authorized_amount, 3.34);
+  assert.equal(reqB.authorized_amount, 3.34);
   await read(request(`/refund-requests/${reqA.id}/approve`, 'POST'));
   await read(request(`/refund-requests/${reqB.id}/approve`, 'POST'));
   const execA = await read(request(`/refund-requests/${reqA.id}/execute`, 'POST', undefined, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
-  assert.equal(execA.total_refund, 3.33);
+  assert.equal(execA.total_refund, 3.34);
   assert.equal((await request(`/refund-requests/${reqB.id}/execute`, 'POST', undefined, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie })).status, 409);
   const reauthB = await read(request(`/refund-requests/${reqB.id}/approve`, 'POST'));
   assert.equal(reauthB.status, 'APPROVED');
-  assert.equal(reauthB.authorized_amount, 3.34);
+  assert.equal(reauthB.authorized_amount, 3.33);
   const execB = await read(request(`/refund-requests/${reqB.id}/execute`, 'POST', undefined, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }));
-  assert.equal(execB.total_refund, 3.34);
+  assert.equal(execB.total_refund, 3.33);
 
   // $10 paid with 41,000 KHR
   const khrOnlySale = await read(request('/sales', 'POST', {
@@ -690,6 +690,106 @@ test('checkout, concurrent returns, adjustment reversal, and report download', a
   assert.equal(handedOver.fulfillment_status, 'delivered');
   assert.equal((await read(request(`/products/${service.id}`))).stock, 0);
   assert.equal((await request('/sales?from=not-a-date')).status, 400);
+
+  // Revised G4: USD ROUND_UP checkout (1.121 -> 1.13, 10.991 -> 11.00)
+  const pRoundUp = await read(request('/products', 'POST', { code: 'ROUNDUP-1', name: 'RoundUp Silk', price: 1.121, stock: 10, unit: 'm' }));
+  const roundUpSale = await read(request('/sales', 'POST', {
+    items: [{ product_id: pRoundUp.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 1.13,
+  }));
+  assert.equal(roundUpSale.total, 1.13);
+  assert.equal(roundUpSale.invoice_status, 'NEW');
+
+  // Revised G2: Cashier-authorized Item Return & Exchange (no admin approval, no cash refunds)
+  const pEx50 = await read(request('/products', 'POST', { code: 'EX-50', name: 'Silk $50', price: 50, stock: 5, unit: 'm' }));
+  const pEx60 = await read(request('/products', 'POST', { code: 'EX-60', name: 'Silk $60', price: 60, stock: 5, unit: 'm' }));
+  const pEx40 = await read(request('/products', 'POST', { code: 'EX-40', name: 'Silk $40', price: 40, stock: 5, unit: 'm' }));
+
+  // Cashier B sells $50 item
+  const origExSale = await read(request('/sales', 'POST', {
+    items: [{ product_id: pEx50.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 50,
+  }, { Cookie: cashierBCookie }));
+  assert.equal(origExSale.invoice_status, 'NEW');
+  assert.equal((await read(request(`/products/${pEx50.id}`))).stock, 4);
+
+  // Another active cashier cannot exchange Cashier B's sale (403 own-sales isolation)
+  const cashierC = await read(request('/users', 'POST', {
+    group_id: cashierGroup.id, name: 'Test cashier C', username: 'test_cashier_c',
+    email: 'test-cashier-c@example.com', password,
+  }));
+  const cashierCLogin = await request('/auth/login', 'POST', { username: cashierC.username, password });
+  await read(cashierCLogin);
+  const cashierCCookie = cashierCLogin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await request(`/sales/${origExSale.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx60.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 10,
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierCCookie })).status, 403);
+
+  // Lower-value replacement ($40 < $50) must be rejected (400, no cash refund, stock unchanged)
+  assert.equal((await request(`/sales/${origExSale.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx40.id, quantity: 1 }], reason: 'Lower value test',
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie })).status, 400);
+  assert.equal((await read(request(`/products/${pEx50.id}`))).stock, 4);
+  assert.equal((await read(request(`/products/${pEx40.id}`))).stock, 5);
+
+  // Higher-value exchange ($50 -> $60) processed directly by Cashier B: transferred $50, additional $10, cash refund $0
+  const exKey1 = randomUUID();
+  const higherEx = await read(request(`/sales/${origExSale.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx60.id, quantity: 1 }],
+    reason: 'Upgrade to $60 silk',
+    payment_method: 'cash',
+    cash_tendered_usd: 10,
+    expected_additional_usd: 10,
+  }, { 'Idempotency-Key': exKey1, Cookie: cashierBCookie }));
+  assert.equal(higherEx.transferred_payment_usd, 50);
+  assert.equal(higherEx.additional_payment_usd, 10);
+  assert.equal(higherEx.cash_refund, 0);
+  assert.equal(higherEx.original_sale.invoice_status, 'RETURN');
+  assert.equal(higherEx.original_sale.replaced_by_sale_id, higherEx.replacement_sale.id);
+  assert.equal(higherEx.replacement_sale.invoice_status, 'NEW');
+  assert.equal(higherEx.replacement_sale.replaces_sale_id, origExSale.id);
+  assert.notEqual(higherEx.replacement_sale.reference_no, origExSale.reference_no);
+  assert.equal(higherEx.replacement_sale.cash_tendered_usd, 10);
+  assert.equal(higherEx.replacement_sale.transferred_payment_usd, 50);
+  assert.equal(higherEx.replacement_sale.additional_payment_usd, 10);
+  // Stock atomically restored (pEx50: 4 -> 5) and deducted (pEx60: 5 -> 4)
+  assert.equal((await read(request(`/products/${pEx50.id}`))).stock, 5);
+  assert.equal((await read(request(`/products/${pEx60.id}`))).stock, 4);
+
+  // Lost-response replay with same Idempotency-Key returns original replacement without duplicating stock moves
+  const replayEx = await read(request(`/sales/${origExSale.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx60.id, quantity: 1 }],
+    reason: 'Upgrade to $60 silk',
+    payment_method: 'cash',
+    cash_tendered_usd: 10,
+    expected_additional_usd: 10,
+  }, { 'Idempotency-Key': exKey1, Cookie: cashierBCookie }));
+  assert.equal(replayEx.replacement_sale.id, higherEx.replacement_sale.id);
+  assert.equal((await read(request(`/products/${pEx60.id}`))).stock, 4);
+
+  // Duplicate exchange of already RETURN invoice rejected (409)
+  assert.equal((await request(`/sales/${origExSale.id}/exchange`, 'POST', {
+    items: [{ product_id: pEx60.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 10,
+  }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie })).status, 409);
+
+  // Equal-value exchange ($50 -> $50) + concurrent exchange attempts (only 1 succeeds)
+  const eqOrigSale = await read(request('/sales', 'POST', {
+    items: [{ product_id: pEx50.id, quantity: 1 }], payment_method: 'cash', cash_tendered_usd: 50,
+  }, { Cookie: cashierBCookie }));
+  const concurrentEx = await Promise.all([
+    request(`/sales/${eqOrigSale.id}/exchange`, 'POST', {
+      items: [{ product_id: pEx50.id, quantity: 1 }], reason: 'Color swap 1',
+    }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }),
+    request(`/sales/${eqOrigSale.id}/exchange`, 'POST', {
+      items: [{ product_id: pEx50.id, quantity: 1 }], reason: 'Color swap 2',
+    }, { 'Idempotency-Key': randomUUID(), Cookie: cashierBCookie }),
+  ]);
+  assert.equal(concurrentEx.filter(r => r.status === 201).length, 1);
+  assert.equal(concurrentEx.filter(r => r.status === 409).length, 1);
+
+  // Dashboard excludes RETURN invoices from active totals and counts
+  const cashierBExchangeDash = await read(request('/reports/dashboard', 'GET', undefined, { Cookie: cashierBCookie }));
+  assert.ok(cashierBExchangeDash.returned_invoices_count >= 2);
+  assert.ok(cashierBExchangeDash.transferred_payments_total >= 100);
+  assert.ok(cashierBExchangeDash.recent_sales.every(s => s.invoice_status === 'NEW'));
 
   await read(request('/auth/logout', 'POST'));
   assert.equal((await request('/auth/me')).status, 401);

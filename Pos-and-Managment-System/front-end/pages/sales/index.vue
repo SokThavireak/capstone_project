@@ -74,14 +74,14 @@
               <td class="p-4 text-xs font-medium text-stone-700 dark:text-stone-300">{{ sale.created_by || 'Admin User' }}</td>
               <td class="p-4">
                 <span 
-                  :class="['returned', 'partial_return'].includes(sale.sale_status)
+                  :class="sale.invoice_status === 'RETURN' || ['returned', 'partial_return'].includes(sale.sale_status)
                     ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-800/60' 
                     : (sale.sale_status === 'completed' && (sale.order_type !== 'tailoring' || sale.fulfillment_status === 'delivered')
                       ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60' 
                       : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800/60')" 
-                  class="px-2.5 py-0.5 rounded-full text-[11px] font-medium border capitalize"
+                  class="px-2.5 py-0.5 rounded-full text-[11px] font-medium border uppercase"
                 >
-                  {{ (sale.order_type === 'tailoring' && sale.sale_status === 'completed' ? (sale.fulfillment_status || 'pending') : sale.sale_status || 'completed').replaceAll('_', ' ') }}
+                  {{ sale.invoice_status || 'NEW' }}
                 </span>
               </td>
               <td class="p-4">
@@ -115,7 +115,7 @@
                     {{ $t('actions.update_status') }}
                   </button>
                   <NuxtLink 
-                    v-if="canManageSales && sale.items.some(item => remainingQuantity(item) > 0)" :to="'/sales/detail?id=' + sale.id"
+                    v-if="canManageSales && sale.invoice_status !== 'RETURN' && sale.items.some(item => remainingQuantity(item) > 0)" :to="'/sales/detail?id=' + sale.id"
                     class="px-2.5 py-1 text-xs font-medium rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition inline-flex items-center gap-1 cursor-pointer" 
                     title="Return / Exchange"
                   >

@@ -467,6 +467,40 @@ export const usePosState = () => {
     )
   }
 
+  const createSaleExchange = async (
+    saleId: number | string,
+    payload: {
+      items: { product_id: number; quantity: number; discount?: number; discountType?: 'percent' | 'fixed' }[]
+      reason?: string
+      payment_method?: 'cash' | 'khqr'
+      khqr_confirmed?: boolean
+      expected_additional_usd?: number
+      cash_tendered_usd?: number
+      cash_tendered_khr?: number
+      change_currency?: 'USD' | 'KHR'
+      exchange_rate?: number
+    },
+    idempotencyKey: string
+  ) => {
+    const res = await api.post<{
+      original_sale: SaleRecord
+      replacement_sale: SaleRecord
+      transferred_payment_usd: number
+      additional_payment_usd: number
+      cash_refund: number
+    }>(
+      `/sales/${saleId}/exchange`,
+      payload,
+      { 'Idempotency-Key': idempotencyKey }
+    )
+    const idx = sales.value.findIndex((s) => String(s.id) === String(saleId))
+    if (idx !== -1 && res.original_sale) sales.value[idx] = res.original_sale
+    if (res.replacement_sale && !sales.value.some((s) => s.id === res.replacement_sale.id)) {
+      sales.value.unshift(res.replacement_sale)
+    }
+    return res
+  }
+
   const processSaleReturn = async (
     saleId: number | string,
     returnedItems: { sale_line_id: number; quantity: number }[],
@@ -605,6 +639,7 @@ export const usePosState = () => {
     approveRefundRequest,
     rejectRefundRequest,
     executeRefundRequest,
+    createSaleExchange,
     processSaleReturn,
     addAdjustment,
     reverseAdjustment,

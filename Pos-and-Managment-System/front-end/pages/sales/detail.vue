@@ -51,10 +51,11 @@
           <span>{{ $t('actions.print') }}</span>
         </button>
         <button
-          v-if="canManageSales && sale.items.some(item => remainingQuantity(item) > 0)" @click="openReturnModal"
+          v-if="canManageSales && sale.invoice_status !== 'RETURN' && !(sale.returned_total > 0)"
+          @click="openExchangeModal"
           class="flex-1 md:flex-none bg-[#8B263E] hover:bg-[#721F32] text-white px-4 py-2 rounded-xl font-medium shadow-sm transition whitespace-nowrap text-xs cursor-pointer"
         >
-          {{ $t('actions.process_return') }}
+          Exchange Items
         </button>
       </div>
     </div>
@@ -90,10 +91,16 @@
         <!-- Status Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="bg-white dark:bg-stone-900 p-4 rounded-2xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 flex flex-col">
-            <span class="text-xs font-medium text-stone-400 uppercase mb-1">{{ $t('table.status') }}</span>
-            <span :class="sale.sale_status?.includes('Returned') ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'" class="text-base font-bold">
-              {{ sale.sale_status || 'Completed' }}
+            <span class="text-xs font-medium text-stone-400 uppercase mb-1">Invoice Status</span>
+            <span :class="sale.invoice_status === 'RETURN' ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'" class="text-base font-bold uppercase">
+              {{ sale.invoice_status || 'NEW' }}
             </span>
+            <NuxtLink v-if="sale.replaced_by_sale_id" :to="'/sales/detail?id=' + sale.replaced_by_sale_id" class="text-[11px] text-[#8B263E] dark:text-[#E6C98A] underline mt-0.5">
+              Replaced by Invoice #{{ sale.replaced_by_sale_id }}
+            </NuxtLink>
+            <NuxtLink v-else-if="sale.replaces_sale_id" :to="'/sales/detail?id=' + sale.replaces_sale_id" class="text-[11px] text-stone-500 underline mt-0.5">
+              Replaces Invoice #{{ sale.replaces_sale_id }}
+            </NuxtLink>
           </div>
           <div class="bg-white dark:bg-stone-900 p-4 rounded-2xl shadow-sm border border-stone-200/70 dark:border-stone-800/80 flex flex-col">
             <span class="text-xs font-medium text-stone-400 uppercase mb-1">{{ $t('table.payment') }}</span>
@@ -180,6 +187,16 @@
               <span>Total KHR</span>
               <span>៛{{ (sale.totalKHR ?? 0).toLocaleString() }}</span>
             </div>
+            <div v-if="sale.replaces_sale_id" class="pt-2 border-t border-stone-200/60 dark:border-stone-800 space-y-1 text-xs font-mono">
+              <div class="flex justify-between text-stone-500">
+                <span>Transferred Original Payment</span>
+                <span>${{ Number(sale.transferred_payment_usd || 0).toFixed(2) }}</span>
+              </div>
+              <div class="flex justify-between text-emerald-700 dark:text-emerald-400 font-bold">
+                <span>Additional Payment Collected</span>
+                <span>${{ Number(sale.additional_payment_usd || 0).toFixed(2) }}</span>
+              </div>
+            </div>
           </div>
 
           <!-- Refund Approval Requests -->
@@ -252,6 +269,122 @@
       <InvoiceA5Invoice 
         :invoice-data="sale" 
       />
+    </div>
+
+    <!-- Item Return & Exchange Modal (Cashier Direct Authorization, No Cash Refunds) -->
+    <div v-if="showExchangeModal && sale" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 print:hidden">
+      <div class="bg-white dark:bg-stone-900 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden p-6 border border-stone-200 dark:border-stone-800 animate-fade-in max-h-[90vh] flex flex-col">
+        <div class="flex justify-between items-center border-b border-stone-200 dark:border-stone-800 pb-3 mb-4">
+          <div>
+            <h3 class="text-lg font-bold text-stone-900 dark:text-stone-100">Item Return & Exchange</h3>
+            <p class="text-xs text-stone-500 font-mono">
+              Original Invoice: {{ sale.reference_no }} · Value: ${{ Number(sale.amount_paid ?? sale.total ?? 0).toFixed(2) }} (No cash refunds)
+            </p>
+          </div>
+          <button @click="showExchangeModal = false" :disabled="submittingExchange" class="text-stone-400 hover:text-stone-600 dark:hover:text-white text-lg cursor-pointer">✕</button>
+        </div>
+
+        <div class="space-y-4 overflow-y-auto pr-1 grow">
+          <div class="flex gap-2">
+            <select
+              v-model.number="selectedExchangeProductId"
+              class="flex-1 px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs"
+            >
+              <option :value="null" disabled>Select replacement product…</option>
+              <option v-for="p in products" :key="p.id" :value="p.id">
+                {{ p.name }} ({{ p.code }}) — ${{ Number(p.price).toFixed(2) }}/{{ p.unit }} (Stock: {{ p.stock }})
+              </option>
+            </select>
+            <button
+              type="button"
+              @click="addExchangeItem"
+              :disabled="!selectedExchangeProductId"
+              class="px-4 py-2 rounded-xl bg-stone-900 dark:bg-stone-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Add Item
+            </button>
+          </div>
+
+          <div v-if="exchangeItems.length" class="space-y-2">
+            <div
+              v-for="(item, idx) in exchangeItems"
+              :key="item.product_id"
+              class="p-3 rounded-2xl border border-stone-200 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/50 flex items-center justify-between gap-3"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold truncate">{{ item.name }}</p>
+                <p class="text-xs text-stone-500 font-mono">${{ Number(item.price).toFixed(2) }} / {{ item.unit }}</p>
+              </div>
+              <input
+                v-model.number="item.quantity"
+                type="number"
+                step="any"
+                min="0.0001"
+                class="w-20 p-1.5 border border-stone-300 dark:border-stone-700 rounded-xl text-center font-mono text-sm bg-white dark:bg-stone-900"
+              />
+              <button type="button" @click="exchangeItems.splice(idx, 1)" class="text-xs text-rose-600 font-semibold cursor-pointer">Remove</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-stone-500 mb-1">Exchange Reason</label>
+            <input
+              v-model="exchangeReason"
+              type="text"
+              placeholder="e.g., Size / color exchange"
+              class="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs"
+            />
+          </div>
+
+          <div class="bg-stone-50 dark:bg-stone-950/60 p-4 rounded-2xl border border-stone-200/80 dark:border-stone-800 space-y-2 text-xs font-mono">
+            <div class="flex justify-between">
+              <span class="text-stone-500">Original Invoice Value (Transferred):</span>
+              <span>${{ exchangeOriginalValue.toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-stone-500">Replacement Invoice Value:</span>
+              <span class="font-bold">${{ exchangeReplacementTotals.total.toFixed(2) }}</span>
+            </div>
+            <div v-if="exchangeBelowOriginal" class="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-sans font-semibold">
+              Replacement value must be equal to or greater than ${{ exchangeOriginalValue.toFixed(2) }}. Cash refunds are not permitted.
+            </div>
+            <div v-else class="flex justify-between items-baseline pt-2 border-t border-stone-200 dark:border-stone-800">
+              <span class="font-sans font-bold text-stone-800 dark:text-stone-200">Additional Payment Due:</span>
+              <span class="text-lg font-bold text-[#8B263E] dark:text-[#E6C98A]">
+                ${{ exchangeAdditionalDue.toFixed(2) }} (៛{{ exchangeAdditionalDueKHR.toLocaleString() }})
+              </span>
+            </div>
+          </div>
+
+          <div v-if="!exchangeBelowOriginal && exchangeAdditionalDue > 0" class="space-y-3 p-3 rounded-2xl border border-stone-200 dark:border-stone-800">
+            <div class="flex gap-2 text-xs">
+              <button type="button" @click="exchangePaymentMethod = 'cash'" :class="exchangePaymentMethod === 'cash' ? 'bg-[#8B263E] text-white' : 'bg-stone-100 dark:bg-stone-800'" class="flex-1 py-2 rounded-xl font-semibold cursor-pointer">Cash Difference</button>
+              <button type="button" @click="exchangePaymentMethod = 'khqr'" :class="exchangePaymentMethod === 'khqr' ? 'bg-[#8B263E] text-white' : 'bg-stone-100 dark:bg-stone-800'" class="flex-1 py-2 rounded-xl font-semibold cursor-pointer">KHQR Difference</button>
+            </div>
+            <div v-if="exchangePaymentMethod === 'cash'" class="grid grid-cols-2 gap-2">
+              <input v-model.number="exchangeTenderUSD" type="number" step="0.01" min="0" placeholder="Additional USD" class="px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-mono" />
+              <input v-model.number="exchangeTenderKHR" type="number" step="100" min="0" placeholder="Additional KHR (×100)" class="px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-mono" />
+            </div>
+            <label v-else class="flex items-center gap-2 text-xs">
+              <input v-model="exchangeKhqrConfirmed" type="checkbox" />
+              I confirmed receipt of ${{ exchangeAdditionalDue.toFixed(2) }} via KHQR
+            </label>
+          </div>
+        </div>
+
+        <div class="flex gap-3 justify-end pt-4 mt-4 border-t border-stone-200 dark:border-stone-800">
+          <button @click="showExchangeModal = false" :disabled="submittingExchange" class="px-4 py-2 text-stone-600 dark:text-stone-400 font-medium hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition text-xs cursor-pointer">
+            {{ $t('actions.cancel') }}
+          </button>
+          <button
+            @click="submitExchange"
+            :disabled="submittingExchange || !canSubmitExchange"
+            class="px-5 py-2 bg-[#8B263E] hover:bg-[#721F32] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-sm transition text-xs cursor-pointer"
+          >
+            Confirm Exchange
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Partial Return Modal -->
@@ -350,15 +483,16 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import Decimal from 'decimal.js'
-import { formatRefundCompletionMessage, refundPreview, remainingQuantity, returnLines } from '~/utils/saleWorkflow'
-import { useRoute } from 'vue-router'
+import { canSubmitCashTender, checkoutTotals, formatRefundCompletionMessage, refundPreview, remainingQuantity, returnLines, roundUSD } from '~/utils/saleWorkflow'
+import { useRoute, useRouter } from 'vue-router'
 import { usePosState } from '~/composables/usePosState'
 import { useStoreBranding } from '~/composables/useStoreBranding'
 import { printA5InvoiceIsolated } from '~/utils/invoicePrint'
 
 const route = useRoute()
+const router = useRouter()
 const {
-  sales, processSaleReturn, requestRefund, fetchRefundRequests,
+  products, sales, createSaleExchange, processSaleReturn, requestRefund, fetchRefundRequests,
   approveRefundRequest, rejectRefundRequest, executeRefundRequest,
   fetchSale, refreshCatalog, currentUser, recordInvoicePrint
 } = usePosState()
@@ -419,6 +553,111 @@ const triggerPrint = async () => {
   void recordInvoicePrint(sale.value.id).catch(() => {})
   if (!await printA5InvoiceIsolated(sale.value.id, { from: 'sales' })) {
     await showAlert('Check your connection and try again.', 'Invoice Could Not Print', 'error')
+  }
+}
+
+// Exchange Modal (Cashier Direct Authorization)
+const showExchangeModal = ref(false)
+const submittingExchange = ref(false)
+const selectedExchangeProductId = ref(null)
+const exchangeItems = ref([])
+const exchangeReason = ref('')
+const exchangePaymentMethod = ref('cash')
+const exchangeTenderUSD = ref(null)
+const exchangeTenderKHR = ref(null)
+const exchangeKhqrConfirmed = ref(false)
+const exchangeOperationKey = ref('')
+
+const getExchangeStorageKey = (id) => `pidan_pending_exchange_${id}`
+
+const openExchangeModal = () => {
+  if (!sale.value) return
+  if (import.meta.client) {
+    const existingKey = sessionStorage.getItem(getExchangeStorageKey(sale.value.id))
+    exchangeOperationKey.value = existingKey || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+    sessionStorage.setItem(getExchangeStorageKey(sale.value.id), exchangeOperationKey.value)
+  }
+  exchangeItems.value = []
+  selectedExchangeProductId.value = null
+  exchangeReason.value = ''
+  exchangePaymentMethod.value = 'cash'
+  exchangeTenderUSD.value = null
+  exchangeTenderKHR.value = null
+  exchangeKhqrConfirmed.value = false
+  showExchangeModal.value = true
+}
+
+const addExchangeItem = () => {
+  const prod = products.value.find(p => p.id === selectedExchangeProductId.value)
+  if (!prod) return
+  const existing = exchangeItems.value.find(i => i.product_id === prod.id)
+  if (existing) {
+    existing.quantity = new Decimal(existing.quantity).plus(1).toNumber()
+  } else {
+    exchangeItems.value.push({ product_id: prod.id, name: prod.name, price: Number(prod.price), unit: prod.unit || 'm', quantity: 1 })
+  }
+}
+
+const exchangeOriginalValue = computed(() => sale.value ? roundUSD(sale.value.amount_paid ?? sale.value.total ?? 0).toNumber() : 0)
+const exchangeReplacementTotals = computed(() => checkoutTotals(exchangeItems.value, 0, 'percent', 4100))
+const exchangeBelowOriginal = computed(() => exchangeItems.value.length > 0 && new Decimal(exchangeReplacementTotals.value.total).lt(exchangeOriginalValue.value))
+const exchangeAdditionalDue = computed(() => Decimal.max(0, roundUSD(new Decimal(exchangeReplacementTotals.value.total).minus(exchangeOriginalValue.value))).toNumber())
+const exchangeAdditionalDueKHR = computed(() => new Decimal(exchangeAdditionalDue.value).times(4100).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100).toNumber())
+
+const canSubmitExchange = computed(() => {
+  if (!exchangeItems.value.length || exchangeBelowOriginal.value) return false
+  if (exchangeItems.value.some(i => !(Number(i.quantity) > 0))) return false
+  if (exchangeAdditionalDue.value === 0) return true
+  if (exchangePaymentMethod.value === 'khqr') return exchangeKhqrConfirmed.value
+  return canSubmitCashTender({
+    cartTotal: exchangeAdditionalDue.value,
+    cartTotalKHR: exchangeAdditionalDueKHR.value,
+    exchangeRate: 4100,
+    cashReceivedUSD: exchangeTenderUSD.value,
+    cashReceivedKHR: exchangeTenderKHR.value,
+  })
+})
+
+const submitExchange = async () => {
+  const invoice = sale.value
+  if (!invoice || submittingExchange.value || !canSubmitExchange.value) return
+  submittingExchange.value = true
+  try {
+    const payload = {
+      items: exchangeItems.value.map(i => ({ product_id: i.product_id, quantity: Number(i.quantity) })),
+      reason: exchangeReason.value.trim() || 'Item exchange',
+      expected_additional_usd: exchangeAdditionalDue.value,
+      exchange_rate: 4100,
+      ...(exchangeAdditionalDue.value > 0
+        ? exchangePaymentMethod.value === 'khqr'
+          ? { payment_method: 'khqr', khqr_confirmed: true }
+          : {
+              payment_method: 'cash',
+              cash_tendered_usd: Number(exchangeTenderUSD.value || 0),
+              cash_tendered_khr: Number(exchangeTenderKHR.value || 0),
+              change_currency: 'USD',
+            }
+        : {}),
+    }
+    const res = await createSaleExchange(invoice.id, payload, exchangeOperationKey.value)
+    if (import.meta.client) sessionStorage.removeItem(getExchangeStorageKey(invoice.id))
+    exchangeOperationKey.value = ''
+    showExchangeModal.value = false
+    void refreshCatalog().catch(() => {})
+    await showAlert(
+      `Exchange completed. New invoice ${res.replacement_sale.reference_no} (Transferred: $${res.transferred_payment_usd.toFixed(2)}, Additional: $${res.additional_payment_usd.toFixed(2)}, Cash Refund: $0.00).`,
+      'Exchange Completed',
+      'success'
+    )
+    await router.push(`/sales/detail?id=${res.replacement_sale.id}`)
+  } catch (err) {
+    if (err?.statusCode === 400 || err?.statusCode === 409) {
+      if (import.meta.client) sessionStorage.removeItem(getExchangeStorageKey(invoice.id))
+      exchangeOperationKey.value = ''
+    }
+    await showAlert(err?.message || 'Could not process exchange.', 'Exchange Failed', 'error')
+  } finally {
+    submittingExchange.value = false
   }
 }
 

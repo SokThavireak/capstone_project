@@ -1,6 +1,18 @@
 import Decimal from 'decimal.js';
+import { FX_RATE, roundKHR, roundUSD } from '../common/currency-policy';
 
 describe('POS Pricing & Return Math', () => {
+  it('applies USD ROUND_UP boundaries for nonnegative monetary values while preserving 4100 FX and KHR nearest-100 rounding', () => {
+    expect(FX_RATE.toNumber()).toBe(4100);
+    expect(roundUSD('0.000').toFixed(2)).toBe('0.00');
+    expect(roundUSD('0.001').toFixed(2)).toBe('0.01');
+    expect(roundUSD('0.009').toFixed(2)).toBe('0.01');
+    expect(roundUSD('1.120').toFixed(2)).toBe('1.12');
+    expect(roundUSD('1.121').toFixed(2)).toBe('1.13');
+    expect(roundUSD('10.991').toFixed(2)).toBe('11.00');
+    expect(roundKHR(276749).toNumber()).toBe(276700);
+    expect(roundKHR(276750).toNumber()).toBe(276800);
+  });
   it('allocates fixed line discount once across the line and refunds $8 per unit on two separate 1-unit returns', () => {
     const price = new Decimal(10);
     const qty = new Decimal(2);

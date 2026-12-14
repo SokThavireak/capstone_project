@@ -92,6 +92,33 @@ export class Sale {
   @Column({ name: 'sale_status', default: 'completed' })
   saleStatus: string;
 
+  @Column({ name: 'invoice_status', type: 'varchar', length: 16, default: 'NEW' })
+  invoiceStatus: 'NEW' | 'RETURN';
+
+  @Column({ name: 'replaces_sale_id', type: 'int', nullable: true })
+  replacesSaleId: number | null;
+
+  @Column({ name: 'replaced_by_sale_id', type: 'int', nullable: true })
+  replacedBySaleId: number | null;
+
+  @Column({ name: 'transferred_payment_usd', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  transferredPaymentUsd: string;
+
+  @Column({ name: 'additional_payment_usd', type: 'decimal', precision: 12, scale: 4, default: '0.0000' })
+  additionalPaymentUsd: string;
+
+  @Column({ name: 'return_reason', type: 'text', nullable: true })
+  returnReason: string | null;
+
+  @Column({ name: 'returned_by_id', type: 'int', nullable: true })
+  returnedById: number | null;
+
+  @Column({ name: 'returned_by_name', type: 'varchar', nullable: true })
+  returnedByName: string | null;
+
+  @Column({ name: 'returned_at', type: 'timestamptz', nullable: true })
+  returnedAt: Date | null;
+
   @Column({ name: 'fulfillment_status', default: 'completed' })
   fulfillmentStatus: string;
 

@@ -3,10 +3,20 @@ import { test } from 'node:test'
 import * as workflow from '../utils/saleWorkflow.ts'
 const { checkoutTotals, returnLines, refundPreview } = workflow
 
-test('checkout rounds each discount and derives KHR from the rounded USD total', () => {
+test('checkout rounds each discount with USD ROUND_UP and derives KHR from the rounded USD total', () => {
   const items = [{ price: 45, quantity: 1.5 }, { price: 3.33, quantity: 1, discount: 10 }]
   const totals = checkoutTotals(items, 0, 'percent', 4100)
-  assert.deepEqual(totals, { subtotal: 70.83, itemDiscounts: 0.33, orderDiscount: 0, total: 70.5, totalKHR: 289100 })
+  assert.deepEqual(totals, { subtotal: 70.83, itemDiscounts: 0.34, orderDiscount: 0, total: 70.49, totalKHR: 289000 })
+})
+
+test('USD ROUND_UP boundary values round any positive remainder beyond cents upward', () => {
+  const { roundUSD } = workflow
+  assert.equal(roundUSD('0.000').toFixed(2), '0.00')
+  assert.equal(roundUSD('0.001').toFixed(2), '0.01')
+  assert.equal(roundUSD('0.009').toFixed(2), '0.01')
+  assert.equal(roundUSD('1.120').toFixed(2), '1.12')
+  assert.equal(roundUSD('1.121').toFixed(2), '1.13')
+  assert.equal(roundUSD('10.991').toFixed(2), '11.00')
 })
 
 test('returns use sale line IDs and the final return absorbs the rounding remainder', () => {
@@ -22,7 +32,7 @@ test('a rounded discount cannot exceed a fractional-cent gross amount', () => {
   assert.equal(checkoutTotals(items, 0, 'percent', 4100).itemDiscounts, 0.006)
   assert.equal(checkoutTotals(items.slice(0, 1), 100, 'percent', 4100).orderDiscount, 0)
   assert.equal(checkoutTotals([{ price: 0.06, quantity: 0.1 }], 100, 'percent', 4100).orderDiscount, 0.006)
-  assert.equal(checkoutTotals([{ price: 0.04, quantity: 0.1, discount: 1, discountType: 'fixed' }], 0, 'percent', 4100).itemDiscounts, 0)
+  assert.equal(checkoutTotals([{ price: 0.04, quantity: 0.1, discount: 1, discountType: 'fixed' }], 0, 'percent', 4100).itemDiscounts, 0.004)
 })
 
 test('a partial refund catches up to the rounded cumulative entitlement', () => {

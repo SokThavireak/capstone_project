@@ -16,7 +16,11 @@ type ReturnItem = {
   returnQty: Amount
 }
 
-const roundUSD = (value: Decimal) => value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+export const roundUSD = (value: Decimal.Value) => {
+  const dec = new Decimal(value)
+  if (dec.isNegative()) return dec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+  return dec.toDecimalPlaces(2, Decimal.ROUND_UP)
+}
 const toKHR = (value: Decimal, rate: Amount) =>
   value.times(rate).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).times(100).toNumber()
 

@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { SalesService } from './sales.service';
 import {
+  CreateExchangeDto,
   CreateReturnDto,
   CreateSaleDto,
   RejectRefundDto,
@@ -70,6 +71,17 @@ export class SalesController {
     @CurrentUser() actor: User,
   ) {
     return this.salesService.updateFulfillment(id, dto, actor);
+  }
+
+  @Post('sales/:id/exchange')
+  @Roles('ADMIN', 'CASHIER')
+  createExchange(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreateExchangeDto,
+    @CurrentUser() actor: User,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.salesService.createExchange(id, dto, actor, idempotencyKey);
   }
 
   @Post('sales/:id/returns')
