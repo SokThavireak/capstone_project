@@ -108,16 +108,20 @@ try {
     await ownerPage.getByRole('heading',{name:'Invoice Not Found'}).waitFor();
     assert.equal(await ownerPage.getByRole('button',{name:'Print A5 Invoice'}).isDisabled(),true);
 
-    step = 'owner return';
-    await ownerPage.goto(app+'/sales/detail?id='+recorded.id);
-    await ownerPage.getByRole('button',{name:'Return / Refund'}).click();
-    await ownerPage.locator('input[type=number]').fill('0.5');
-    await ownerPage.getByRole('button',{name:'Confirm Return & Restock'}).click();
-    await ownerPage.getByText('Refund of $22.50 recorded.',{exact:true}).waitFor();
-    assert.equal(await balance(),9);
+    step = 'cashier direct exchange';
+    await page.goto(app+'/sales/detail?id='+recorded.id);
+    await page.getByRole('button',{name:'Exchange Items'}).click();
+    await page.locator('select').selectOption(String(product.id));
+    await page.getByRole('button',{name:'Add Item'}).click();
+    await page.locator('input[type=number]').first().fill('2');
+    await page.getByPlaceholder('Additional USD').fill('22.5');
+    await page.getByRole('button',{name:'Confirm Exchange'}).click();
+    await page.getByText('Exchange Completed',{exact:true}).waitFor();
+    assert.equal(await balance(),8);
     const dashboard = await (await call('/reports/dashboard','GET',undefined,cookie)).json();
-    assert.equal(dashboard.net_revenue,45);
-    console.log('BROWSER Second session opened original receipt; unknown invoice blocked printing. Owner refunded $22.50; stock 9 m and net sales $45.');
+    assert.equal(dashboard.net_revenue,90);
+    assert.equal(dashboard.returned_invoices_count,1);
+    console.log('BROWSER Second session opened original receipt; unknown invoice blocked printing. Cashier exchanged $67.50 -> $90.00 (+$22.50, $0 refund); stock 8 m and active net sales $90.');
   } catch (error) {
     console.error('Browser stage '+step+' at '+page.url());
     throw error;
