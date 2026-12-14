@@ -120,9 +120,9 @@ try {
     await page.getByPlaceholder('Additional USD').fill('22.5');
     await page.getByRole('button',{name:'Confirm Exchange'}).click();
     await page.getByText('Exchange Completed',{exact:true}).waitFor();
-    await page.getByRole('button',{name:'OK'}).click();
+    await page.locator('.swal2-confirm').click();
     // Verify replacement A5 invoice shows $67.50 transferred, $22.50 top-up, $90.00 settled, $0.00 balance due
-    await page.getByText('Total Settled (PAID):',{exact:true}).waitFor();
+    await page.getByText('Total Settled (PAID):',{exact:true}).first().waitFor();
     const detailText = await page.locator('body').innerText();
     assert.ok(detailText.includes('$67.50'));
     assert.ok(detailText.includes('$22.50'));
